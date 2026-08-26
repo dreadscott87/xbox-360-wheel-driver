@@ -1,0 +1,16 @@
+# Build output
+bin/
+obj/
+
+# Generated at runtime next to the executable
+x360wheel.config.json
+discover-results.json
+
+# Editors
+.vs/
+.idea/
+*.user
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,331 @@
+using System.Globalization;
+using Microsoft.Win32.SafeHandles;
+using X360WheelBridge.Native;
+
+namespace X360WheelBridge.Wheel;
+
+/// <summary>
+/// Talks to the Xbox 360 wireless receiver directly over WinUSB.
+/// </summary>
+/// <remarks>
+/// The receiver must be bound to WinUSB (see README) rather than to the in-box
+/// xusb22 driver, because only one function driver can own the device. In
+/// exchange this backend can send output packets of any shape, which is what
+/// makes it possible to reach a force command that XInput does not expose.
+///
+/// Packet layout follows the Linux xpad driver
+/// (drivers/input/joystick/xpad.c), which is the reference implementation for
+/// the wireless protocol.
+/// </remarks>
+public sealed class RawBackend : IWheelBackend
+{
+    // Both the genuine receiver and the common clones.
+    private static readonly (ushort Vid, ushort Pid, string Name)[] KnownReceivers =
+    {
+        (0x045E, 0x0719, "Xbox 360 Wireless Receiver for Windows"),
+        (0x045E, 0x0291, "Xbox 360 Wireless Receiver (third-party)"),
+    };
+
+    private readonly SafeFileHandle _device;
+    private readonly IntPtr _rootInterface;
+    private readonly IntPtr _interface;
+    private readonly byte _inPipe;
+    private readonly byte _outPipe;
+    private readonly ForceMapper _mapper;
+    private readonly OutputThrottle _throttle;
+    private readonly byte[] _forceTemplate;
+    private readonly int _leftIndex;
+    private readonly int _rightIndex;
+    private readonly Thread _reader;
+    private readonly object _stateGate = new();
+
+    private volatile bool _running = true;
+    private WheelReport _latest;
+    private bool _padPresent;
+    private uint _sequence;
+
+    private RawBackend(SafeFileHandle device, IntPtr rootInterface, IntPtr iface,
+        byte inPipe, byte outPipe, string description, FfbConfig ffb)
+    {
+        _device = device;
+        _rootInterface = rootInterface;
+        _interface = iface;
+        _inPipe = inPipe;
+        _outPipe = outPipe;
+        Description = description;
+        _mapper = new ForceMapper(ffb);
+        _throttle = new OutputThrottle(ffb.ResendIntervalMs);
+        (_forceTemplate, _leftIndex, _rightIndex) = ParseForceTemplate(ffb.RawForcePacket);
+
+        _reader = new Thread(ReadLoop) { IsBackground = true, Name = "x360wheel-usb-reader" };
+        _reader.Start();
+    }
+
+    public string Name => "Raw (WinUSB)";
+    public string Description { get; }
+    public bool IsConnected => _padPresent;
+    public bool SupportsRawOutput => true;
+
+    /// <summary>Force packet currently in use, for display.</summary>
+    public string ForcePacketDescription => string.Join(' ',
+        _forceTemplate.Select((b, i) =>
+            i == _leftIndex ? "{L}" : i == _rightIndex ? "{R}" : b.ToString("X2")));
+
+    // -----------------------------------------------------------------------
+
+    /// <summary>Device interface paths of every attached Xbox 360 receiver.</summary>
+    public static List<(string Path, string Name)> FindReceivers()
+    {
+        var found = new List<(string, string)>();
+        foreach (string path in WinUsb.EnumerateUsbDevicePaths())
+        {
+            string lower = path.ToLowerInvariant();
+            foreach (var (vid, pid, name) in KnownReceivers)
+            {
+                if (lower.Contains($"vid_{vid:x4}&pid_{pid:x4}"))
+                {
+                    found.Add((path, name));
+                    break;
+                }
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// Opens pad slot <paramref name="padIndex"/> (0-3) on the first receiver
+    /// that WinUSB will accept.
+    /// </summary>
+    public static RawBackend? Open(int padIndex, FfbConfig ffb, out string error)
+    {
+        var receivers = FindReceivers();
+        if (receivers.Count == 0)
+        {
+            error = "no Xbox 360 wireless receiver found (looked for USB VID 045E, PID 0719 or 0291).";
+            return null;
+        }
+
+        var problems = new List<string>();
+        foreach (var (path, name) in receivers)
+        {
+            var device = WinUsb.Open(path);
+            if (device.IsInvalid)
+            {
+                problems.Add($"{name}: could not open the device (is it in use by another process?)");
+                continue;
+            }
+
+            if (!WinUsb.Initialize(device, out IntPtr root))
+            {
+                device.Dispose();
+                problems.Add($"{name}: WinUSB refused the device. It is still bound to the in-box " +
+                             "xusb22 driver - rebind it to WinUSB first (see README: raw mode setup).");
+                continue;
+            }
+
+            // Pad N lives on USB interface 2N. WinUsb_Initialize hands back
+            // interface 0, and associated interface index i is interface i+1.
+            IntPtr iface = root;
+            if (padIndex > 0)
+            {
+                if (!WinUsb.GetAssociatedInterface(root, (byte)(2 * padIndex - 1), out iface))
+                {
+                    WinUsb.Free(root);
+                    device.Dispose();
+                    problems.Add($"{name}: pad slot {padIndex} is not available on this receiver.");
+                    continue;
+                }
+            }
+
+            if (!TryFindPipes(iface, out byte inPipe, out byte outPipe))
+            {
+                if (iface != root) WinUsb.Free(iface);
+                WinUsb.Free(root);
+                device.Dispose();
+                problems.Add($"{name}: no interrupt IN/OUT pipe pair on pad slot {padIndex}.");
+                continue;
+            }
+
+            // Without a timeout a read blocks forever while the wheel is off,
+            // which would leave the reader thread unkillable.
+            WinUsb.SetPipeTimeout(iface, inPipe, 250);
+            WinUsb.SetPipeTimeout(iface, outPipe, 250);
+
+            error = "";
+            return new RawBackend(device, root, iface, inPipe, outPipe,
+                $"{name}, pad slot {padIndex}, IN 0x{inPipe:X2} / OUT 0x{outPipe:X2}", ffb);
+        }
+
+        error = string.Join(Environment.NewLine, problems);
+        return null;
+    }
+
+    private static bool TryFindPipes(IntPtr iface, out byte inPipe, out byte outPipe)
+    {
+        inPipe = 0;
+        outPipe = 0;
+        if (!WinUsb.QueryInterfaceSettings(iface, out var descriptor))
+            return false;
+
+        for (byte i = 0; i < descriptor.bNumEndpoints; i++)
+        {
+            if (!WinUsb.QueryPipe(iface, i, out var pipe))
+                continue;
+            if (pipe.PipeType != WinUsb.UsbdPipeTypeInterrupt)
+                continue;
+
+            if ((pipe.PipeId & 0x80) != 0)
+            {
+                if (inPipe == 0) inPipe = pipe.PipeId;
+            }
+            else
+            {
+                if (outPipe == 0) outPipe = pipe.PipeId;
+            }
+        }
+
+        return inPipe != 0 && outPipe != 0;
+    }
+
+    // -----------------------------------------------------------------------
+
+    private void ReadLoop()
+    {
+        var buffer = new byte[32];
+        while (_running)
+        {
+            if (!WinUsb.Read(_interface, _inPipe, buffer, out int transferred))
+            {
+                // A timeout is the normal state when the wheel is idle or off.
+                Thread.Sleep(2);
+                continue;
+            }
+            if (transferred >= 2)
+                ProcessPacket(buffer.AsSpan(0, transferred));
+        }
+    }
+
+    /// <summary>
+    /// Decodes one receiver packet.
+    /// Byte 0 bit 3 flags a presence change, byte 1 bit 7 is "controller
+    /// present", byte 1 == 0x01 marks a pad data packet whose gamepad report
+    /// starts at byte 4.
+    /// </summary>
+    private void ProcessPacket(ReadOnlySpan<byte> d)
+    {
+        if ((d[0] & 0x08) != 0)
+            _padPresent = (d[1] & 0x80) != 0;
+
+        if (d[1] != 0x01 || d.Length < 18)
+            return;
+
+        var p = d[4..];
+        if (p[0] != 0x00)
+            return;
+
+        _padPresent = true;
+
+        var report = new WheelReport
+        {
+            // The two button bytes use the same bit order as XInput, low byte
+            // first, so they can be concatenated directly.
+            Buttons = (ushort)(p[2] | (p[3] << 8)),
+            Brake = p[4],
+            Accelerator = p[5],
+            Steering = (short)(p[6] | (p[7] << 8)),
+            Sequence = ++_sequence,
+        };
+
+        lock (_stateGate)
+            _latest = report;
+    }
+
+    public bool TryRead(out WheelReport report)
+    {
+        lock (_stateGate)
+            report = _latest;
+        return _padPresent;
+    }
+
+    public void SetForce(double torque)
+    {
+        var (left, right) = _mapper.Map(torque);
+        SetForceChannels(left, right);
+    }
+
+    public void SetForceChannels(byte left, byte right)
+    {
+        if (!_throttle.ShouldSend(left, right))
+            return;
+
+        var packet = (byte[])_forceTemplate.Clone();
+        if (_leftIndex >= 0) packet[_leftIndex] = left;
+        if (_rightIndex >= 0) packet[_rightIndex] = right;
+        SendRawPacket(packet);
+    }
+
+    public void SendRawPacket(ReadOnlySpan<byte> packet)
+    {
+        var buffer = packet.ToArray();
+        WinUsb.Write(_interface, _outPipe, buffer, out _);
+    }
+
+    /// <summary>Lights the player-number quadrant, so the wheel shows it is bound.</summary>
+    public void SetLed(int slot)
+    {
+        // 0x40 + n selects an LED animation; 2..5 light quadrants 1..4.
+        byte command = (byte)(0x40 + Math.Clamp(slot, 0, 3) + 2);
+        SendRawPacket(new byte[] { 0x00, 0x00, 0x08, command, 0, 0, 0, 0, 0, 0, 0, 0 });
+    }
+
+    public void StopForce()
+    {
+        _throttle.Invalidate();
+        _mapper.Reset();
+        SetForceChannels(0, 0);
+    }
+
+    public void Dispose()
+    {
+        try { StopForce(); } catch { /* the device may already be gone */ }
+
+        _running = false;
+        try { WinUsb.AbortPipe(_interface, _inPipe); } catch { }
+        _reader.Join(TimeSpan.FromMilliseconds(750));
+
+        if (_interface != _rootInterface)
+            WinUsb.Free(_interface);
+        WinUsb.Free(_rootInterface);
+        _device.Dispose();
+    }
+
+    // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// Parses a template such as "00 01 0F C0 00 {L} {R} 00 ..." into a byte
+    /// array plus the positions of the two force channels.
+    /// </summary>
+    public static (byte[] Packet, int LeftIndex, int RightIndex) ParseForceTemplate(string template)
+    {
+        var tokens = template.Split(new[] { ' ', ',', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        var bytes = new byte[tokens.Length];
+        int leftIndex = -1, rightIndex = -1;
+
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            string t = tokens[i].Trim();
+            if (t.Equals("{L}", StringComparison.OrdinalIgnoreCase)) { leftIndex = i; continue; }
+            if (t.Equals("{R}", StringComparison.OrdinalIgnoreCase)) { rightIndex = i; continue; }
+
+            if (t.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                t = t[2..];
+            if (!byte.TryParse(t, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bytes[i]))
+                throw new FormatException($"'{tokens[i]}' is not a hex byte, {{L}} or {{R}} (in force packet template).");
+        }
+
+        if (leftIndex < 0 && rightIndex < 0)
+            throw new FormatException("The force packet template contains neither {L} nor {R}.");
+
+        return (bytes, leftIndex, rightIndex);
+    }
+}

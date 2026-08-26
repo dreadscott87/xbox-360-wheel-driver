@@ -1,0 +1,252 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace X360WheelBridge;
+
+public enum FfbOutputMode
+{
+    /// <summary>
+    /// Torque sign picks the motor: left motor for one direction, right motor
+    /// for the other. This is the mapping to use if the wheel's force feedback
+    /// motor responds to the XInput vibration channels directionally.
+    /// </summary>
+    Bidirectional,
+
+    /// <summary>Magnitude only, always on the left (low-frequency) motor.</summary>
+    LeftMotorOnly,
+
+    /// <summary>Magnitude only, always on the right (high-frequency) motor.</summary>
+    RightMotorOnly,
+
+    /// <summary>Magnitude only, both motors together. Pure rumble feedback.</summary>
+    BothMotors,
+}
+
+public enum WheelBackendKind
+{
+    /// <summary>
+    /// Read and write through Windows' in-box XInput driver. Plug and play,
+    /// but the only output channel is the two vibration motors.
+    /// </summary>
+    XInput,
+
+    /// <summary>
+    /// Talk to the wireless receiver directly over WinUSB. Requires rebinding
+    /// the receiver away from xusb22, and in exchange allows arbitrary output
+    /// packets - the only way to reach a force command that XInput does not
+    /// expose.
+    /// </summary>
+    Raw,
+
+    /// <summary>Use Raw if a WinUSB-bound receiver is present, else XInput.</summary>
+    Auto,
+}
+
+public sealed class SteeringConfig
+{
+    /// <summary>Centre deadzone as a percentage of full lock. Wheels normally want 0.</summary>
+    public double DeadzonePercent { get; set; } = 0.0;
+
+    /// <summary>Fraction of the physical range that reaches full output. 100 = use it all.</summary>
+    public double SaturationPercent { get; set; } = 100.0;
+
+    /// <summary>1.0 is linear. &gt;1 softens the centre, &lt;1 sharpens it.</summary>
+    public double Linearity { get; set; } = 1.0;
+
+    /// <summary>0 disables smoothing. 0.0-0.95, exponential moving average factor.</summary>
+    public double Smoothing { get; set; } = 0.0;
+
+    public bool Invert { get; set; } = false;
+}
+
+public sealed class PedalConfig
+{
+    public double DeadzonePercent { get; set; } = 0.0;
+    public double SaturationPercent { get; set; } = 100.0;
+    public bool Invert { get; set; } = false;
+}
+
+public sealed class FfbConfig
+{
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Master multiplier applied after every per-effect gain.</summary>
+    public double OverallGain { get; set; } = 1.0;
+
+    public double ConstantGain { get; set; } = 1.0;
+    public double RampGain { get; set; } = 1.0;
+    public double PeriodicGain { get; set; } = 1.0;
+    public double SpringGain { get; set; } = 1.0;
+    public double DamperGain { get; set; } = 1.0;
+    public double InertiaGain { get; set; } = 1.0;
+    public double FrictionGain { get; set; } = 1.0;
+
+    /// <summary>
+    /// Smallest non-zero output, as a percentage of full scale. Raise this if
+    /// small forces do nothing because the motor cannot overcome its own
+    /// stiction. Applied only when the computed torque is non-zero.
+    /// </summary>
+    public double MinForcePercent { get; set; } = 0.0;
+
+    /// <summary>Clamp on the output magnitude, as a percentage of full scale.</summary>
+    public double MaxForcePercent { get; set; } = 100.0;
+
+    /// <summary>Flip the sign of every computed force.</summary>
+    public bool InvertForce { get; set; } = false;
+
+    public FfbOutputMode OutputMode { get; set; } = FfbOutputMode.Bidirectional;
+
+    /// <summary>Exchange the two motor channels in Bidirectional mode.</summary>
+    public bool SwapMotors { get; set; } = false;
+
+    /// <summary>
+    /// How often vibration packets are pushed to the wheel. The wireless link
+    /// will not usefully carry much more than this.
+    /// </summary>
+    public double UpdateHz { get; set; } = 100.0;
+
+    /// <summary>
+    /// Do not resend an unchanged value more often than this. Keeps the
+    /// wireless link quiet while a constant force is held.
+    /// </summary>
+    public int ResendIntervalMs { get; set; } = 250;
+
+    /// <summary>
+    /// Synthetic centring spring applied when no game effect is playing, as a
+    /// fraction of full scale per unit of steering displacement. 0 disables it.
+    /// </summary>
+    public double IdleSpringGain { get; set; } = 0.0;
+
+    /// <summary>
+    /// Low-pass filter on the final torque, 0 (off) to 0.95. Takes the edge off
+    /// the 8-bit output resolution.
+    /// </summary>
+    public double OutputSmoothing { get; set; } = 0.0;
+
+    /// <summary>
+    /// Output packet the raw backend sends to the receiver, as hex bytes.
+    /// {L} and {R} are replaced with the two 8-bit force channels.
+    ///
+    /// The default is the standard Xbox 360 wireless rumble packet. If
+    /// "x360wheel discover" finds a command that produces real steering torque
+    /// on your wheel, it writes that template here.
+    /// </summary>
+    public string RawForcePacket { get; set; } = "00 01 0F C0 00 {L} {R} 00 00 00 00 00";
+}
+
+public sealed class AppConfig
+{
+    /// <summary>Which transport to use for the wheel.</summary>
+    public WheelBackendKind Backend { get; set; } = WheelBackendKind.Auto;
+
+    /// <summary>Receiver slot to use in Raw mode, 0-3 (the four wireless pads).</summary>
+    public int RawPadIndex { get; set; } = 0;
+
+    /// <summary>vJoy device (report) ID to feed, 1-16.</summary>
+    public uint VJoyDeviceId { get; set; } = 1;
+
+    /// <summary>XInput slot 0-3, or -1 to pick the first connected device.</summary>
+    public int XInputUserIndex { get; set; } = -1;
+
+    /// <summary>
+    /// Only bind to a slot whose XInput subtype is "wheel" (0x02). Off by
+    /// default: some receivers and third-party wheels report as a gamepad.
+    /// </summary>
+    public bool RequireWheelSubtype { get; set; } = false;
+
+    /// <summary>Input polling rate.</summary>
+    public double PollHz { get; set; } = 250.0;
+
+    public string SteeringAxis { get; set; } = "X";
+    public string ThrottleAxis { get; set; } = "Y";
+    public string BrakeAxis { get; set; } = "Z";
+
+    /// <summary>
+    /// Optional single axis carrying throttle minus brake, for older games that
+    /// only understand combined pedals. "none" to disable.
+    /// </summary>
+    public string CombinedPedalsAxis { get; set; } = "none";
+
+    public SteeringConfig Steering { get; set; } = new();
+    public PedalConfig Throttle { get; set; } = new();
+    public PedalConfig Brake { get; set; } = new();
+    public FfbConfig Ffb { get; set; } = new();
+
+    /// <summary>Print a live status line while running.</summary>
+    public bool ShowStatusLine { get; set; } = true;
+
+    public bool Verbose { get; set; } = false;
+
+    // ------------------------------------------------------------------
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static string DefaultPath =>
+        Path.Combine(AppContext.BaseDirectory, "x360wheel.config.json");
+
+    public static AppConfig Load(string? path, out string resolvedPath)
+    {
+        resolvedPath = path ?? DefaultPath;
+        if (!File.Exists(resolvedPath))
+            return new AppConfig();
+
+        var json = File.ReadAllText(resolvedPath);
+        return JsonSerializer.Deserialize<AppConfig>(json, Options) ?? new AppConfig();
+    }
+
+    public void Save(string path)
+        => File.WriteAllText(path, JsonSerializer.Serialize(this, Options));
+
+    /// <summary>Clamps every value into a range the rest of the code can trust.</summary>
+    public void Validate()
+    {
+        VJoyDeviceId = (uint)Math.Clamp((int)VJoyDeviceId, 1, 16);
+        XInputUserIndex = Math.Clamp(XInputUserIndex, -1, 3);
+        RawPadIndex = Math.Clamp(RawPadIndex, 0, 3);
+        PollHz = Math.Clamp(PollHz, 30.0, 1000.0);
+
+        Clamp(Steering);
+        Clamp(Throttle);
+        Clamp(Brake);
+
+        Steering.Smoothing = Math.Clamp(Steering.Smoothing, 0.0, 0.95);
+        Steering.Linearity = Math.Clamp(Steering.Linearity, 0.2, 5.0);
+
+        Ffb.OverallGain = Math.Clamp(Ffb.OverallGain, 0.0, 4.0);
+        Ffb.ConstantGain = Math.Clamp(Ffb.ConstantGain, 0.0, 4.0);
+        Ffb.RampGain = Math.Clamp(Ffb.RampGain, 0.0, 4.0);
+        Ffb.PeriodicGain = Math.Clamp(Ffb.PeriodicGain, 0.0, 4.0);
+        Ffb.SpringGain = Math.Clamp(Ffb.SpringGain, 0.0, 4.0);
+        Ffb.DamperGain = Math.Clamp(Ffb.DamperGain, 0.0, 4.0);
+        Ffb.InertiaGain = Math.Clamp(Ffb.InertiaGain, 0.0, 4.0);
+        Ffb.FrictionGain = Math.Clamp(Ffb.FrictionGain, 0.0, 4.0);
+        Ffb.MinForcePercent = Math.Clamp(Ffb.MinForcePercent, 0.0, 90.0);
+        Ffb.MaxForcePercent = Math.Clamp(Ffb.MaxForcePercent, 1.0, 100.0);
+        Ffb.UpdateHz = Math.Clamp(Ffb.UpdateHz, 10.0, 250.0);
+        Ffb.ResendIntervalMs = Math.Clamp(Ffb.ResendIntervalMs, 0, 5000);
+        Ffb.IdleSpringGain = Math.Clamp(Ffb.IdleSpringGain, 0.0, 1.0);
+        Ffb.OutputSmoothing = Math.Clamp(Ffb.OutputSmoothing, 0.0, 0.95);
+
+        static void Clamp(object o)
+        {
+            switch (o)
+            {
+                case SteeringConfig s:
+                    s.DeadzonePercent = Math.Clamp(s.DeadzonePercent, 0.0, 50.0);
+                    s.SaturationPercent = Math.Clamp(s.SaturationPercent, 10.0, 100.0);
+                    break;
+                case PedalConfig p:
+                    p.DeadzonePercent = Math.Clamp(p.DeadzonePercent, 0.0, 50.0);
+                    p.SaturationPercent = Math.Clamp(p.SaturationPercent, 10.0, 100.0);
+                    break;
+            }
+        }
+    }
+}

@@ -1,0 +1,235 @@
+# Bring-up checklist
+
+A run sheet for the first session on the Windows PC. Work down it in order —
+each step depends on the one before, and each one produces something worth
+reporting back before moving on.
+
+Have ready: the receiver, the wheel, **the wheel's AC adapter**, and somewhere
+the wheel can turn freely without being held.
+
+---
+
+## Step 0 — Build
+
+```powershell
+cd src\X360WheelBridge
+dotnet publish -c Release
+cd bin\Release\net8.0-windows\win-x64\publish
+```
+
+Everything below runs from that directory.
+
+**Report:** any build errors, verbatim.
+
+---
+
+## Step 1 — Does Windows see the receiver?
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ..\..\..\..\..\..\tools\wheel-setup.ps1
+```
+
+Expected: the receiver is found and bound to `xusb22`.
+
+If it is found but has **no driver**, it is a clone — point it at the in-box
+driver by hand (Device Manager → Update driver → Browse → Let me pick → Xbox
+360 Peripherals → Xbox 360 Wireless Receiver for Windows).
+
+**Report:** the whole output.
+
+---
+
+## Step 2 — Does the wheel report?
+
+```powershell
+.\x360wheel.exe info
+```
+
+Expected: one XInput slot connected. The **subtype** line is the interesting
+part — `Wheel (0x02)` means Windows recognises it as a racing wheel.
+
+```powershell
+.\x360wheel.exe monitor
+```
+
+Turn the wheel, press both pedals, press every button and the D-pad.
+
+**Report:**
+- the subtype from `info`
+- whether the steering value covers roughly `-32768`..`32767` at full lock
+- whether the pedals move **independently** (they should be separate channels)
+- any button that does not show up
+
+This step alone confirms whether the input side is sound.
+
+---
+
+## Step 3 — Do the motors do anything at all?
+
+**Plug in the AC adapter.** Nothing below can work without it.
+
+```powershell
+.\x360wheel.exe force 255 0 3000
+.\x360wheel.exe force 0 255 3000
+.\x360wheel.exe force 255 255 3000
+```
+
+Hold the wheel lightly for each one.
+
+**Report, for each of the three:** nothing / buzzing in the rim / the wheel got
+harder to turn / the wheel actually tried to turn — and if it turned, which way.
+
+This is the question the whole project turns on, and it is the single most
+useful thing you can tell me.
+
+The Xbox 360 had exactly one output call for controllers, carrying two 16-bit
+magnitudes — enough for a signed torque, one channel per direction (see
+[the protocol notes](PROTOCOL.md#4-the-force-feedback-command)). Those are the
+same two numbers `force` is sending here. But the wheel has *three* actuators:
+two rumble weights and a separate force feedback motor. So this test is asking
+which of them the rumble bytes actually reach.
+
+- **The wheel pushes or resists, and `255 0` opposes `0 255`** — that is the
+  answer. The firmware routes these bytes to the force motor, everything works
+  from plain XInput, and the rest is tuning `Ffb.OutputMode` and gains.
+- **Buzzing only** — the bytes reach the rumble weights but not the force
+  motor, so the console used a different wire packet. That is what raw mode and
+  `discover` are for, and the unused rumble payload bytes are the first place to
+  look.
+- **Nothing at all** — check the AC adapter before concluding anything.
+
+---
+
+## Step 3b — Is there a hidden Windows entry point?
+
+```powershell
+.\x360wheel.exe exports
+```
+
+Thirty seconds, no hardware needed. The Xbox 360's output call carried a DWORD
+that Windows' `XInputSetState` does not have, and XInput has always shipped
+exports reachable only by ordinal. This dumps the table and flags any unnamed
+export that is not already accounted for.
+
+### What to expect
+
+Wine reimplements XInput and matches Microsoft's ordinals for compatibility, so
+its
+[`xinput1_4.spec`](https://github.com/wine-mirror/wine/blob/master/dlls/xinput1_4/xinput1_4.spec)
+is a good preview of the real table:
+
+| Ordinal | Export |
+| --- | --- |
+| 1 | `DllMain` |
+| 2 | `XInputGetState` |
+| 3 | **`XInputSetState(long ptr)`** — two parameters |
+| 4 | `XInputGetCapabilities` |
+| 5 | `XInputEnable` |
+| 7 | `XInputGetBatteryInformation` |
+| 8 | `XInputGetKeystroke` |
+| 10 | `XInputGetAudioDeviceIds` |
+| 100 | `XInputGetStateEx` |
+| 108 | `XInputGetCapabilitiesEx` |
+
+Ordinal 3 takes two arguments — no extra DWORD. Wine lists no set-state variant
+at all, which is most of the answer already.
+
+Wine only declares what it implements, though, so the real DLL has more:
+ordinals 101–104 are documented by the reverse-engineering community
+(`XInputWaitForGuideButton`, `XInputCancelGuideButtonWait`,
+`XInputPowerOffController`, `XInputGetBaseBusInformation`). Note also the gaps
+at 6 and 9 — the tool reports those as unused ordinal slots rather than as
+mystery exports.
+
+So: expect every real unnamed export to be one of 100–104 or 108, and expect the
+closing line to read "No unknown entry point here." Anything else — especially
+something live at ordinal 9 or 105–107 — would be a genuine find.
+
+**Report:** the output, especially any line marked `UNKNOWN`.
+
+## Step 4 — Automatic discovery
+
+Centre the wheel. Take your hands off it.
+
+```powershell
+.\x360wheel.exe discover
+```
+
+Then, hands on this time, answering after each candidate:
+
+```powershell
+.\x360wheel.exe discover --interactive
+```
+
+**Report:** `discover-results.json`, written next to the executable. It contains
+every candidate and its measured deflection, which is what makes two runs
+comparable.
+
+---
+
+## Step 5 — The vJoy chain
+
+Install vJoy 2.2.2.0 and configure device 1 in vJoyConf: axes X, Y, Z, at least
+15 buttons, one discrete 4-way POV, and **Enable Effects** ticked.
+
+```powershell
+.\x360wheel.exe info
+```
+
+Expected: device 1 exists, has the axes, and force feedback is enabled.
+
+```powershell
+.\x360wheel.exe run
+```
+
+Open `joy.cpl` and select the vJoy device. Turn the wheel and press the pedals.
+
+**Report:** whether the vJoy axes track the wheel, and whether the steering is
+smooth or steppy.
+
+---
+
+## Step 6 — Forces from a real game
+
+With `x360wheel run --verbose` running, start a game that has force feedback,
+bind the vJoy device, and drive.
+
+**Report:**
+- whether `pkts` in the status line climbs once you are driving (that is the
+  game uploading effects)
+- what the `--verbose` log says the game is creating — constant force, spring,
+  damper, periodic
+- what the wheel actually does
+
+If packets arrive but the wheel is silent, the game side is correct and
+everything left is the output mapping. If no packets arrive, the game is not
+talking to the vJoy device and it is a binding or "Enable Effects" problem.
+
+---
+
+## If step 3 was buzzing only
+
+That is the expected outcome, and the point at which raw mode earns its keep.
+
+1. Switch the receiver to WinUSB with [Zadig](https://zadig.akeo.ie)
+   (Options → List All Devices → the receiver → WinUSB → Replace Driver).
+2. `.\x360wheel.exe info` — it should now report WinUSB access as available.
+3. `.\x360wheel.exe monitor --backend Raw` — confirm input still works. If it
+   does, the raw protocol decode is correct and the output side can be trusted
+   to reach the wheel.
+4. `.\x360wheel.exe discover --backend Raw` — the unused bytes of the rumble
+   packet get swept here, which XInput cannot reach.
+5. `.\x360wheel.exe discover --backend Raw --deep --interactive` — undocumented
+   command bytes as well. Slowest, but a genuine candidate: if the force motor
+   was addressed separately from the rumble weights, a distinct wire command is
+   where that would show up.
+
+Send me `discover-results.json` from step 4 and from each raw run. Between the
+deflection numbers and what you felt, that is enough to work out what the wheel
+responds to and to widen the search in the right direction.
+
+## Reverting
+
+Device Manager → the receiver → Update driver → Browse → Let me pick → Xbox 360
+Peripherals → Xbox 360 Wireless Receiver for Windows. Or uninstall the device
+with "delete the driver software" ticked and re-plug it.
