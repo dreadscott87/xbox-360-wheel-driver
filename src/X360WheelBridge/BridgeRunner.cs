@@ -1,0 +1,284 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using X360WheelBridge.Ffb;
+using X360WheelBridge.Native;
+using X360WheelBridge.Wheel;
+
+namespace X360WheelBridge;
+
+/// <summary>
+/// The bridge proper: reads the wheel, feeds the vJoy device, and pushes the
+/// force the game asked for back out to the wheel.
+/// </summary>
+public sealed class BridgeRunner : IDisposable
+{
+    private readonly AppConfig _config;
+    private readonly IWheelBackend _backend;
+    private readonly VJoyFeeder _feeder;
+    private readonly FfbEngine _engine;
+    private readonly VJoyFfbBridge _ffbBridge;
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+    private readonly uint _steeringAxis;
+    private readonly uint _throttleAxis;
+    private readonly uint _brakeAxis;
+    private readonly uint _combinedAxis;
+    private readonly Dictionary<uint, (int Min, int Max)> _axisRange = new();
+
+    private double _smoothedSteering;
+    private double _lastPosition;
+    private double _lastVelocity;
+    private double _lastMotionMs;
+    private double _nextFfbMs;
+    private long _frames;
+
+    public BridgeRunner(AppConfig config, IWheelBackend backend, VJoyFeeder feeder)
+    {
+        _config = config;
+        _backend = backend;
+        _feeder = feeder;
+
+        _engine = new FfbEngine(config.Ffb, config.Verbose ? Log : null);
+        _ffbBridge = new VJoyFfbBridge(_engine, feeder.DeviceId, _clock);
+
+        _steeringAxis = ResolveAxis(config.SteeringAxis, "SteeringAxis");
+        _throttleAxis = ResolveAxis(config.ThrottleAxis, "ThrottleAxis");
+        _brakeAxis = ResolveAxis(config.BrakeAxis, "BrakeAxis");
+        _combinedAxis = ResolveAxis(config.CombinedPedalsAxis, "CombinedPedalsAxis");
+
+        foreach (uint usage in new[] { _steeringAxis, _throttleAxis, _brakeAxis, _combinedAxis })
+        {
+            if (usage == 0 || _axisRange.ContainsKey(usage))
+                continue;
+            if (!_feeder.CheckAxis(usage, out int min, out int max))
+                throw new InvalidOperationException(
+                    $"vJoy device {_feeder.DeviceId} has no {HidUsage.Name(usage)} axis. " +
+                    "Enable it in vJoyConf, or point the config at an axis that exists.");
+            _axisRange[usage] = (min, max);
+        }
+    }
+
+    public FfbEngine Engine => _engine;
+
+    private static uint ResolveAxis(string name, string settingName)
+    {
+        if (!HidUsage.TryParse(name, out uint usage))
+            throw new InvalidOperationException(
+                $"{settingName}: '{name}' is not an axis name. Use X, Y, Z, RX, RY, RZ, SL0, SL1 or none.");
+        return usage;
+    }
+
+    public void Run(CancellationToken token)
+    {
+        double tickMs = 1000.0 / _config.PollHz;
+        double ffbIntervalMs = 1000.0 / _config.Ffb.UpdateHz;
+        double nextTickMs = _clock.Elapsed.TotalMilliseconds;
+
+        using var _ = new HighResolutionTimerScope();
+
+        bool wasConnected = true;
+        while (!token.IsCancellationRequested)
+        {
+            double nowMs = _clock.Elapsed.TotalMilliseconds;
+
+            if (_backend.TryRead(out var report))
+            {
+                if (!wasConnected)
+                {
+                    Console.WriteLine();
+                    Console.WriteLine("Wheel reconnected.");
+                    wasConnected = true;
+                }
+
+                FeedControls(report, nowMs);
+
+                if (nowMs >= _nextFfbMs)
+                {
+                    _nextFfbMs = nowMs + ffbIntervalMs;
+                    var motion = Motion(report, nowMs);
+                    double torque = _engine.ComputeTorque(motion, nowMs);
+                    _backend.SetForce(torque);
+                }
+            }
+            else if (wasConnected)
+            {
+                wasConnected = false;
+                Console.WriteLine();
+                Console.WriteLine("Wheel disconnected - waiting for it to come back.");
+                _engine.ResetAll();
+            }
+
+            _frames++;
+            if (_config.ShowStatusLine && _frames % 25 == 0)
+                DrawStatus();
+
+            nextTickMs += tickMs;
+            double sleepMs = nextTickMs - _clock.Elapsed.TotalMilliseconds;
+            if (sleepMs > 1.5)
+                Thread.Sleep((int)(sleepMs - 1));
+            else if (sleepMs <= 0)
+                nextTickMs = _clock.Elapsed.TotalMilliseconds;  // fell behind: resync
+            else
+                Thread.SpinWait(200);
+        }
+
+        _backend.StopForce();
+    }
+
+    private void FeedControls(in WheelReport report, double nowMs)
+    {
+        double steering = report.SteeringNormalized;
+        _smoothedSteering = AxisShaping.Smooth(_smoothedSteering, steering, _config.Steering.Smoothing);
+
+        if (_steeringAxis != 0)
+        {
+            double shaped = AxisShaping.ShapeBipolar(_smoothedSteering, _config.Steering);
+            var range = _axisRange[_steeringAxis];
+            _feeder.SetAxis(_steeringAxis, AxisShaping.ToAxisBipolar(shaped, range.Min, range.Max));
+        }
+
+        double throttle = AxisShaping.ShapeUnipolar(report.Accelerator / 255.0, _config.Throttle);
+        double brake = AxisShaping.ShapeUnipolar(report.Brake / 255.0, _config.Brake);
+
+        if (_throttleAxis != 0)
+        {
+            var r = _axisRange[_throttleAxis];
+            _feeder.SetAxis(_throttleAxis, AxisShaping.ToAxisUnipolar(throttle, r.Min, r.Max));
+        }
+        if (_brakeAxis != 0)
+        {
+            var r = _axisRange[_brakeAxis];
+            _feeder.SetAxis(_brakeAxis, AxisShaping.ToAxisUnipolar(brake, r.Min, r.Max));
+        }
+        if (_combinedAxis != 0)
+        {
+            var r = _axisRange[_combinedAxis];
+            _feeder.SetAxis(_combinedAxis, AxisShaping.ToAxisBipolar(throttle - brake, r.Min, r.Max));
+        }
+
+        FeedButtons(report);
+    }
+
+    /// <summary>
+    /// Button numbering matches the order the wheel's controls are usually
+    /// listed in game menus: face buttons, shoulders/paddles, then the rest.
+    /// </summary>
+    private void FeedButtons(in WheelReport report)
+    {
+        _feeder.SetButton(1, report.IsDown(XInputButton.A));
+        _feeder.SetButton(2, report.IsDown(XInputButton.B));
+        _feeder.SetButton(3, report.IsDown(XInputButton.X));
+        _feeder.SetButton(4, report.IsDown(XInputButton.Y));
+        _feeder.SetButton(5, report.IsDown(XInputButton.LeftShoulder));   // left paddle
+        _feeder.SetButton(6, report.IsDown(XInputButton.RightShoulder));  // right paddle
+        _feeder.SetButton(7, report.IsDown(XInputButton.Back));
+        _feeder.SetButton(8, report.IsDown(XInputButton.Start));
+        _feeder.SetButton(9, report.IsDown(XInputButton.LeftThumb));
+        _feeder.SetButton(10, report.IsDown(XInputButton.RightThumb));
+        _feeder.SetButton(11, report.IsDown(XInputButton.Guide));
+
+        // The D-pad goes to the POV hat when the device has one, and to
+        // buttons 12-15 as well so it can always be bound to something.
+        _feeder.SetButton(12, report.IsDown(XInputButton.DPadUp));
+        _feeder.SetButton(13, report.IsDown(XInputButton.DPadRight));
+        _feeder.SetButton(14, report.IsDown(XInputButton.DPadDown));
+        _feeder.SetButton(15, report.IsDown(XInputButton.DPadLeft));
+
+        int pov = -1;
+        if (report.IsDown(XInputButton.DPadUp)) pov = 0;
+        else if (report.IsDown(XInputButton.DPadRight)) pov = 1;
+        else if (report.IsDown(XInputButton.DPadDown)) pov = 2;
+        else if (report.IsDown(XInputButton.DPadLeft)) pov = 3;
+        _feeder.SetPov(pov);
+    }
+
+    /// <summary>
+    /// Differentiates the steering position so spring, damper, inertia and
+    /// friction effects have something to work against.
+    /// </summary>
+    private WheelMotion Motion(in WheelReport report, double nowMs)
+    {
+        double position = report.SteeringNormalized;
+        double dt = (nowMs - _lastMotionMs) / 1000.0;
+
+        double velocity = _lastVelocity;
+        double acceleration = 0;
+
+        if (_lastMotionMs > 0 && dt > 1e-4)
+        {
+            velocity = (position - _lastPosition) / dt;
+            acceleration = (velocity - _lastVelocity) / dt;
+
+            // The position is quantised, so raw differences are noisy; a light
+            // filter keeps damper and inertia from chattering.
+            velocity = AxisShaping.Smooth(_lastVelocity, velocity, 0.6);
+        }
+
+        _lastPosition = position;
+        _lastVelocity = velocity;
+        _lastMotionMs = nowMs;
+
+        return new WheelMotion { Position = position, Velocity = velocity, Acceleration = acceleration };
+    }
+
+    private void DrawStatus()
+    {
+        if (!_backend.TryRead(out var report))
+            return;
+
+        var status = _engine.Status;
+        string bar = Meter(report.SteeringNormalized);
+        string force = Meter(status.Torque);
+
+        Console.Write($"\rsteer {bar} {report.SteeringNormalized,6:+0.00;-0.00} | " +
+                      $"thr {report.Accelerator,3} brk {report.Brake,3} | " +
+                      $"force {force} {status.Torque,6:+0.00;-0.00} | " +
+                      $"fx {status.ActiveEffects}/{status.AllocatedEffects} " +
+                      $"pkts {_engine.PacketCount}   ");
+    }
+
+    private static string Meter(double value)
+    {
+        const int half = 10;
+        int position = (int)Math.Round(Math.Clamp(value, -1, 1) * half);
+        var cells = new char[half * 2 + 1];
+        Array.Fill(cells, '-');
+        cells[half] = '|';
+        cells[Math.Clamp(half + position, 0, cells.Length - 1)] = '#';
+        return new string(cells);
+    }
+
+    private static void Log(string message)
+    {
+        Console.WriteLine();
+        Console.WriteLine($"  {message}");
+    }
+
+    public void Dispose()
+    {
+        _ffbBridge.Dispose();
+    }
+
+    /// <summary>
+    /// Raises the system timer resolution for the life of the run loop, so
+    /// Thread.Sleep can actually pace a 250 Hz loop.
+    /// </summary>
+    private sealed class HighResolutionTimerScope : IDisposable
+    {
+        [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
+        private static extern uint TimeBeginPeriod(uint ms);
+
+        [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
+        private static extern uint TimeEndPeriod(uint ms);
+
+        private readonly bool _raised;
+
+        public HighResolutionTimerScope() => _raised = TimeBeginPeriod(1) == 0;
+
+        public void Dispose()
+        {
+            if (_raised)
+                TimeEndPeriod(1);
+        }
+    }
+}

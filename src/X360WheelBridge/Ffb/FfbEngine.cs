@@ -1,0 +1,488 @@
+using X360WheelBridge.Native;
+
+namespace X360WheelBridge.Ffb;
+
+/// <summary>Physical state of the wheel, used by condition effects.</summary>
+public struct WheelMotion
+{
+    /// <summary>Steering position, -1 (full left) to +1 (full right).</summary>
+    public double Position;
+
+    /// <summary>Steering velocity in position units per second.</summary>
+    public double Velocity;
+
+    /// <summary>Steering acceleration in position units per second squared.</summary>
+    public double Acceleration;
+}
+
+public readonly record struct FfbStatus(
+    int ActiveEffects,
+    int AllocatedEffects,
+    double DeviceGain,
+    bool ActuatorsEnabled,
+    bool Paused,
+    double Torque);
+
+/// <summary>
+/// Turns the PID effect stream that a game writes to the vJoy device into a
+/// single signed torque value for the wheel.
+/// </summary>
+/// <remarks>
+/// Packets arrive on a vJoy callback thread while <see cref="ComputeTorque"/>
+/// runs on the feeder loop, so every access to the effect table is under
+/// <see cref="_gate"/>.
+/// </remarks>
+public sealed class FfbEngine
+{
+    // vJoy allocates effect block indices 1..100.
+    private const int MaxEffects = 101;
+
+    // Reference rates used to normalise the metric that drives condition
+    // effects. A wheel swept lock to lock in a quarter second moves at about
+    // 8.0 position units per second, so these keep damping and inertia in a
+    // sane range without needing per-game tuning.
+    private const double DamperVelocityRef = 6.0;
+    private const double InertiaAccelRef = 60.0;
+    private const double FrictionVelocityRef = 0.5;
+
+    private readonly object _gate = new();
+    private readonly FfbEffectState[] _effects = new FfbEffectState[MaxEffects];
+    private readonly FfbConfig _config;
+    private readonly Action<string>? _log;
+
+    private double _deviceGain = 1.0;
+    private bool _actuatorsEnabled = true;
+    private bool _paused;
+    private double _lastTorque;
+    private int _lastActiveCount;
+
+    public FfbEngine(FfbConfig config, Action<string>? log = null)
+    {
+        _config = config;
+        _log = log;
+        for (int i = 0; i < MaxEffects; i++)
+            _effects[i] = new FfbEffectState();
+    }
+
+    /// <summary>Total number of PID packets seen, for diagnostics.</summary>
+    public long PacketCount { get; private set; }
+
+    public FfbStatus Status
+    {
+        get
+        {
+            lock (_gate)
+            {
+                int allocated = 0;
+                for (int i = 1; i < MaxEffects; i++)
+                    if (_effects[i].Allocated) allocated++;
+                return new FfbStatus(_lastActiveCount, allocated, _deviceGain,
+                    _actuatorsEnabled, _paused, _lastTorque);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Packet ingestion
+    // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// Handles one raw FFB packet from vJoy. Called on vJoy's callback thread.
+    /// </summary>
+    public void HandlePacket(IntPtr packet, double nowMs)
+    {
+        if (VJoy.Ffb_h_Type(packet, out var type) != VJoy.FfbOk)
+            return;
+
+        lock (_gate)
+        {
+            PacketCount++;
+            switch (type)
+            {
+                case FfbPacketType.SetEffect: SetEffect(packet); break;
+                case FfbPacketType.SetConstantForce: SetConstantForce(packet); break;
+                case FfbPacketType.SetRampForce: SetRampForce(packet); break;
+                case FfbPacketType.SetPeriodic: SetPeriodic(packet); break;
+                case FfbPacketType.SetCondition: SetCondition(packet); break;
+                case FfbPacketType.SetEnvelope: SetEnvelope(packet); break;
+                case FfbPacketType.EffectOperation: EffectOperation(packet, nowMs); break;
+                case FfbPacketType.BlockFree: BlockFree(packet); break;
+                case FfbPacketType.DeviceControl: DeviceControl(packet); break;
+                case FfbPacketType.DeviceGain: DeviceGain(packet); break;
+                case FfbPacketType.CreateNewEffect: CreateNewEffect(packet); break;
+
+                // Custom force data and force samples are not supported: the
+                // wheel has one 8-bit output channel, so there is nothing
+                // useful to do with an arbitrary waveform buffer.
+                default:
+                    Verbose($"ffb: ignoring packet type {type}");
+                    break;
+            }
+        }
+    }
+
+    private FfbEffectState? Effect(int index)
+    {
+        if (index < 1 || index >= MaxEffects)
+            return null;
+        return _effects[index];
+    }
+
+    private void CreateNewEffect(IntPtr packet)
+    {
+        if (VJoy.Ffb_h_EffNew(packet, out var type) == VJoy.FfbOk)
+            Verbose($"ffb: game created a {type} effect");
+    }
+
+    private void SetEffect(IntPtr packet)
+    {
+        if (VJoy.Ffb_h_Eff_Report(packet, out var r) != VJoy.FfbOk)
+            return;
+        var e = Effect(r.EffectBlockIndex);
+        if (e is null) return;
+
+        e.Allocated = true;
+        e.Type = r.EffectType;
+        e.DurationMs = r.Duration == 0xFFFF ? -1 : r.Duration;
+        e.Gain = r.Gain / 255.0;
+        e.Polar = r.Polar != 0;
+        e.Direction = r.Direction;
+        e.DirX = unchecked((sbyte)r.Direction);
+        e.DirY = unchecked((sbyte)r.DirY);
+
+        Verbose($"ffb: effect {r.EffectBlockIndex} = {r.EffectType}, " +
+                $"dur={(e.DurationMs < 0 ? "inf" : e.DurationMs + "ms")}, " +
+                $"gain={r.Gain}, dir={(e.Polar ? $"polar {r.Direction}" : $"cart {e.DirX},{e.DirY}")}");
+    }
+
+    private void SetConstantForce(IntPtr packet)
+    {
+        if (VJoy.Ffb_h_Eff_Constant(packet, out var c) != VJoy.FfbOk)
+            return;
+        var e = Effect(c.EffectBlockIndex);
+        if (e is null) return;
+        e.Allocated = true;
+        e.ConstantMagnitude = Math.Clamp(c.Magnitude / 10000.0, -1.0, 1.0);
+    }
+
+    private void SetRampForce(IntPtr packet)
+    {
+        if (VJoy.Ffb_h_Eff_Ramp(packet, out var r) != VJoy.FfbOk)
+            return;
+        var e = Effect(r.EffectBlockIndex);
+        if (e is null) return;
+        e.Allocated = true;
+        e.RampStart = Math.Clamp(r.Start / 10000.0, -1.0, 1.0);
+        e.RampEnd = Math.Clamp(r.End / 10000.0, -1.0, 1.0);
+    }
+
+    private void SetPeriodic(IntPtr packet)
+    {
+        if (VJoy.Ffb_h_Eff_Period(packet, out var p) != VJoy.FfbOk)
+            return;
+        var e = Effect(p.EffectBlockIndex);
+        if (e is null) return;
+        e.Allocated = true;
+        e.PeriodicMagnitude = Math.Clamp(p.Magnitude / 10000.0, 0.0, 1.0);
+        e.PeriodicOffset = Math.Clamp(p.Offset / 10000.0, -1.0, 1.0);
+        e.PeriodicPhaseDeg = (p.Phase % 36000) / 100.0;
+        // A zero period would divide by zero below; treat it as the shortest
+        // period the output rate can express.
+        e.PeriodicPeriodMs = p.Period == 0 ? 10.0 : p.Period;
+    }
+
+    private void SetCondition(IntPtr packet)
+    {
+        if (VJoy.Ffb_h_Eff_Cond(packet, out var c) != VJoy.FfbOk)
+            return;
+        var e = Effect(c.EffectBlockIndex);
+        if (e is null) return;
+
+        // The wheel is a single-axis device. Take the X block, and accept a Y
+        // block only if the game never sent an X one (some titles send only the
+        // axis they consider "steering").
+        bool isY = c.IsY != 0;
+        if (isY && e.HasCondition)
+            return;
+
+        e.Allocated = true;
+        e.HasCondition = true;
+        e.CenterOffset = Math.Clamp(c.CenterPointOffset / 10000.0, -1.0, 1.0);
+        e.PosCoeff = Math.Clamp(c.PosCoeff / 10000.0, -1.0, 1.0);
+        e.NegCoeff = Math.Clamp(c.NegCoeff / 10000.0, -1.0, 1.0);
+        e.PosSaturation = Math.Clamp(c.PosSatur / 10000.0, 0.0, 1.0);
+        e.NegSaturation = Math.Clamp(c.NegSatur / 10000.0, 0.0, 1.0);
+        e.DeadBand = Math.Clamp(c.DeadBand / 10000.0, 0.0, 1.0);
+    }
+
+    private void SetEnvelope(IntPtr packet)
+    {
+        if (VJoy.Ffb_h_Eff_Envlp(packet, out var v) != VJoy.FfbOk)
+            return;
+        var e = Effect(v.EffectBlockIndex);
+        if (e is null) return;
+        e.Allocated = true;
+        e.HasEnvelope = true;
+        e.AttackLevel = Math.Clamp(v.AttackLevel / 10000.0, 0.0, 1.0);
+        e.FadeLevel = Math.Clamp(v.FadeLevel / 10000.0, 0.0, 1.0);
+        e.AttackTimeMs = v.AttackTime;
+        e.FadeTimeMs = v.FadeTime;
+    }
+
+    private void EffectOperation(IntPtr packet, double nowMs)
+    {
+        if (VJoy.Ffb_h_EffOp(packet, out var op) != VJoy.FfbOk)
+            return;
+        var e = Effect(op.EffectBlockIndex);
+        if (e is null) return;
+
+        switch (op.EffectOp)
+        {
+            case FfbOp.SoloStart:
+                for (int i = 1; i < MaxEffects; i++)
+                    _effects[i].Playing = false;
+                goto case FfbOp.Start;
+
+            case FfbOp.Start:
+                e.Allocated = true;
+                e.Playing = true;
+                e.StartTimeMs = nowMs;
+                e.Iterations = Math.Max(1, (int)op.LoopCount);
+                Verbose($"ffb: start effect {op.EffectBlockIndex} ({e.Type})");
+                break;
+
+            case FfbOp.Stop:
+                e.Playing = false;
+                Verbose($"ffb: stop effect {op.EffectBlockIndex}");
+                break;
+        }
+    }
+
+    private void BlockFree(IntPtr packet)
+    {
+        if (VJoy.Ffb_h_EBI(packet, out int index) != VJoy.FfbOk)
+            return;
+        Effect(index)?.Reset();
+        Verbose($"ffb: free effect {index}");
+    }
+
+    private void DeviceControl(IntPtr packet)
+    {
+        if (VJoy.Ffb_h_DevCtrl(packet, out var ctrl) != VJoy.FfbOk)
+            return;
+
+        switch (ctrl)
+        {
+            case FfbCtrl.EnableActuators: _actuatorsEnabled = true; break;
+            case FfbCtrl.DisableActuators: _actuatorsEnabled = false; break;
+            case FfbCtrl.StopAll:
+                for (int i = 1; i < MaxEffects; i++) _effects[i].Playing = false;
+                break;
+            case FfbCtrl.DeviceReset:
+                for (int i = 1; i < MaxEffects; i++) _effects[i].Reset();
+                _paused = false;
+                _actuatorsEnabled = true;
+                _deviceGain = 1.0;
+                break;
+            case FfbCtrl.DevicePause: _paused = true; break;
+            case FfbCtrl.DeviceContinue: _paused = false; break;
+        }
+        Verbose($"ffb: device control {ctrl}");
+    }
+
+    private void DeviceGain(IntPtr packet)
+    {
+        if (VJoy.Ffb_h_DevGain(packet, out byte gain) != VJoy.FfbOk)
+            return;
+        _deviceGain = gain / 255.0;
+        Verbose($"ffb: device gain {gain}");
+    }
+
+    /// <summary>Stops everything and forgets every effect.</summary>
+    public void ResetAll()
+    {
+        lock (_gate)
+        {
+            for (int i = 1; i < MaxEffects; i++)
+                _effects[i].Reset();
+            _deviceGain = 1.0;
+            _actuatorsEnabled = true;
+            _paused = false;
+            _lastTorque = 0;
+            _lastActiveCount = 0;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Torque computation
+    // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// Sums every playing effect into a single torque, -1 (full left) to +1
+    /// (full right). Called from the feeder loop.
+    /// </summary>
+    public double ComputeTorque(in WheelMotion wheel, double nowMs)
+    {
+        double total = 0;
+        int active = 0;
+
+        lock (_gate)
+        {
+            if (!_config.Enabled || _paused || !_actuatorsEnabled)
+            {
+                _lastActiveCount = 0;
+                _lastTorque = 0;
+                return 0;
+            }
+
+            for (int i = 1; i < MaxEffects; i++)
+            {
+                var e = _effects[i];
+                if (!e.Allocated || !e.Playing)
+                    continue;
+
+                double t = nowMs - e.StartTimeMs;
+                double total_ms = e.TotalDurationMs;
+                if (total_ms >= 0 && t >= total_ms)
+                {
+                    e.Playing = false;
+                    continue;
+                }
+
+                double force = EffectForce(e, wheel, t);
+                if (force == 0)
+                {
+                    active++;
+                    continue;
+                }
+
+                total += force * e.Gain * TypeGain(e.Type);
+                active++;
+            }
+
+            total *= _deviceGain * _config.OverallGain;
+            if (_config.InvertForce)
+                total = -total;
+
+            // A synthetic centring spring keeps the wheel from feeling dead in
+            // menus and in games that never upload a spring of their own.
+            if (active == 0 && _config.IdleSpringGain > 0)
+                total = -wheel.Position * _config.IdleSpringGain;
+
+            total = Math.Clamp(total, -1.0, 1.0);
+
+            _lastActiveCount = active;
+            _lastTorque = total;
+        }
+
+        return total;
+    }
+
+    private double TypeGain(FfbEffectType type) => type switch
+    {
+        FfbEffectType.Constant => _config.ConstantGain,
+        FfbEffectType.Ramp => _config.RampGain,
+        FfbEffectType.Square or FfbEffectType.Sine or FfbEffectType.Triangle
+            or FfbEffectType.SawtoothUp or FfbEffectType.SawtoothDown => _config.PeriodicGain,
+        FfbEffectType.Spring => _config.SpringGain,
+        FfbEffectType.Damper => _config.DamperGain,
+        FfbEffectType.Inertia => _config.InertiaGain,
+        FfbEffectType.Friction => _config.FrictionGain,
+        _ => 0.0,
+    };
+
+    internal static double EffectForce(FfbEffectState e, in WheelMotion wheel, double tMs)
+    {
+        if (e.IsCondition)
+            return ConditionForce(e, wheel);
+
+        double magnitude;
+        switch (e.Type)
+        {
+            case FfbEffectType.Constant:
+                magnitude = e.ConstantMagnitude;
+                break;
+
+            case FfbEffectType.Ramp:
+            {
+                // With no duration there is nothing to interpolate over, so the
+                // ramp just holds its start value.
+                double k = e.DurationMs > 0 ? Math.Clamp(tMs / e.DurationMs, 0.0, 1.0) : 0.0;
+                magnitude = e.RampStart + (e.RampEnd - e.RampStart) * k;
+                break;
+            }
+
+            case FfbEffectType.Square:
+            case FfbEffectType.Sine:
+            case FfbEffectType.Triangle:
+            case FfbEffectType.SawtoothUp:
+            case FfbEffectType.SawtoothDown:
+                magnitude = PeriodicValue(e, tMs);
+                break;
+
+            default:
+                return 0;
+        }
+
+        return magnitude * e.Envelope(tMs) * e.DirectionX();
+    }
+
+    internal static double PeriodicValue(FfbEffectState e, double tMs)
+    {
+        double phase = (e.PeriodicPhaseDeg / 360.0) + (tMs / e.PeriodicPeriodMs);
+        phase -= Math.Floor(phase);   // wrap to 0..1
+
+        // Waveform starting phase is not pinned down by the DirectInput docs
+        // and implementations disagree: OpenFFBoard starts its square wave
+        // negative and treats sawtooth up as a falling ramp. The shapes here
+        // are the intuitive reading. An inverted square or sawtooth is still
+        // the same waveform 180 degrees out, so this only matters if a game
+        // pairs one with another effect and depends on the phase relationship.
+        double wave = e.Type switch
+        {
+            FfbEffectType.Sine => Math.Sin(2.0 * Math.PI * phase),
+            FfbEffectType.Square => phase < 0.5 ? 1.0 : -1.0,
+            FfbEffectType.Triangle => 1.0 - 4.0 * Math.Abs(phase - 0.5),
+            FfbEffectType.SawtoothUp => 2.0 * phase - 1.0,
+            FfbEffectType.SawtoothDown => 1.0 - 2.0 * phase,
+            _ => 0.0,
+        };
+
+        return Math.Clamp(e.PeriodicOffset + e.PeriodicMagnitude * wave, -1.0, 1.0);
+    }
+
+    internal static double ConditionForce(FfbEffectState e, in WheelMotion wheel)
+    {
+        if (!e.HasCondition)
+            return 0;
+
+        double metric = e.Type switch
+        {
+            FfbEffectType.Spring => wheel.Position,
+            FfbEffectType.Damper => Math.Clamp(wheel.Velocity / DamperVelocityRef, -1.0, 1.0),
+            FfbEffectType.Inertia => Math.Clamp(wheel.Acceleration / InertiaAccelRef, -1.0, 1.0),
+            FfbEffectType.Friction => Math.Clamp(wheel.Velocity / FrictionVelocityRef, -1.0, 1.0),
+            _ => 0.0,
+        };
+
+        double x = metric - e.CenterOffset;
+        if (Math.Abs(x) <= e.DeadBand)
+            return 0;
+        x -= Math.Sign(x) * e.DeadBand;
+
+        double coeff = x > 0 ? e.PosCoeff : e.NegCoeff;
+        double force = coeff * x;
+
+        // The two saturations bound the force independently of which side of
+        // the centre the metric is on. Picking one by side and clamping
+        // symmetrically gets the wrong bound whenever a game uses a negative
+        // coefficient, which is legal and inverts the effect.
+        force = Math.Clamp(force, -e.NegSaturation, e.PosSaturation);
+
+        // A positive coefficient means a restoring force, so it opposes the
+        // displacement that produced it.
+        return -force;
+    }
+
+    private void Verbose(string message) => _log?.Invoke(message);
+}

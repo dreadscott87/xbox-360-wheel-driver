@@ -1,0 +1,210 @@
+<#
+.SYNOPSIS
+    Checks that a Windows PC is ready to run the Xbox 360 Wireless Racing Wheel
+    bridge, and explains how to fix whatever is missing.
+
+.DESCRIPTION
+    Read-only. It inspects the wireless receiver's driver binding, the vJoy
+    installation, and whether HidHide is present, then prints what to do next.
+    Nothing is installed or changed.
+
+.PARAMETER Raw
+    Also report on raw (WinUSB) mode, which is needed to send force commands
+    that XInput cannot reach.
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\wheel-setup.ps1
+#>
+
+[CmdletBinding()]
+param(
+    [switch]$Raw
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Write-Heading([string]$Text) {
+    Write-Host ''
+    Write-Host $Text -ForegroundColor Cyan
+    Write-Host ('=' * $Text.Length) -ForegroundColor Cyan
+}
+
+function Write-Good([string]$Text)  { Write-Host "  [ ok ] $Text" -ForegroundColor Green }
+function Write-Warn2([string]$Text) { Write-Host "  [warn] $Text" -ForegroundColor Yellow }
+function Write-Bad([string]$Text)   { Write-Host "  [fail] $Text" -ForegroundColor Red }
+function Write-Step([string]$Text)  { Write-Host "         $Text" -ForegroundColor Gray }
+
+# ---------------------------------------------------------------------------
+
+Write-Heading 'Windows'
+
+$os = Get-CimInstance Win32_OperatingSystem
+Write-Host "  $($os.Caption), build $($os.BuildNumber), $($os.OSArchitecture)"
+if ([Environment]::Is64BitOperatingSystem) {
+    Write-Good '64-bit Windows: use the x64 build of vJoy and of the bridge.'
+} else {
+    Write-Bad 'This tool targets 64-bit Windows.'
+}
+
+# ---------------------------------------------------------------------------
+
+Write-Heading 'Xbox 360 wireless receiver'
+
+# 0719 is the Microsoft receiver; 0291 is the common third-party clone.
+$receiverIds = @('VID_045E&PID_0719', 'VID_045E&PID_0291')
+$receivers = @()
+foreach ($id in $receiverIds) {
+    $receivers += Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+        Where-Object { $_.InstanceId -like "USB\$id*" }
+}
+
+if (-not $receivers) {
+    Write-Bad 'No receiver found on the USB bus.'
+    Write-Step 'Plug the receiver in. If it is already plugged in, try another port'
+    Write-Step '(rear ports on the motherboard are the most reliable) and check that'
+    Write-Step 'its green light comes on.'
+} else {
+    foreach ($receiver in $receivers) {
+        $isClone = $receiver.InstanceId -like '*PID_0291*'
+        $label = if ($isClone) { 'third-party receiver' } else { 'Microsoft receiver' }
+        Write-Host "  Found: $($receiver.FriendlyName)  [$label]"
+        Write-Host "         $($receiver.InstanceId)"
+
+        $service = (Get-PnpDeviceProperty -InstanceId $receiver.InstanceId `
+                        -KeyName 'DEVPKEY_Device_Service' -ErrorAction SilentlyContinue).Data
+
+        switch -Wildcard ($service) {
+            'xusb*' {
+                Write-Good "Bound to the in-box Xbox driver ($service). XInput mode will work."
+            }
+            'WinUSB' {
+                Write-Good 'Bound to WinUSB. Raw mode will work; XInput mode will NOT.'
+            }
+            '' {
+                Write-Bad 'No driver is bound to this receiver.'
+                if ($isClone) {
+                    Write-Step 'Third-party receivers often need the driver picked by hand:'
+                    Write-Step '  1. Device Manager, find the unknown device'
+                    Write-Step '  2. Update driver > Browse my computer > Let me pick from a list'
+                    Write-Step '  3. Choose "Xbox 360 Peripherals"'
+                    Write-Step '  4. Choose "Xbox 360 Wireless Receiver for Windows"'
+                    Write-Step '  The in-box driver is signed and works; it just does not match'
+                    Write-Step '  the clone hardware ID automatically.'
+                }
+            }
+            default {
+                Write-Warn2 "Bound to an unexpected driver: $service"
+            }
+        }
+
+        if ($receiver.Status -ne 'OK') {
+            Write-Warn2 "Device status is '$($receiver.Status)'."
+        }
+    }
+}
+
+Write-Host ''
+$wheels = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+    Where-Object { $_.FriendlyName -like '*Xbox 360*' -and $_.Class -eq 'XnaComposite' }
+if ($wheels) {
+    Write-Good "The receiver reports $($wheels.Count) bound controller(s)."
+} else {
+    Write-Warn2 'No controller is currently bound to the receiver.'
+    Write-Step 'Press the round button on the receiver, then hold the connect button'
+    Write-Step 'on the wheel until the lights stop chasing.'
+}
+
+Write-Host ''
+Write-Warn2 'Force feedback needs the AC adapter.'
+Write-Step 'On battery power the wheel still reports steering and pedals, but the'
+Write-Step 'force feedback and active-resistance motors are unpowered.'
+
+# ---------------------------------------------------------------------------
+
+Write-Heading 'vJoy'
+
+$vjoyDevice = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+    Where-Object { $_.FriendlyName -like '*vJoy*' }
+
+$vjoyDll = @(
+    "$env:ProgramFiles\vJoy\x64\vJoyInterface.dll",
+    "${env:ProgramFiles(x86)}\vJoy\x64\vJoyInterface.dll"
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+if ($vjoyDevice) {
+    Write-Good "Driver present: $($vjoyDevice[0].FriendlyName)"
+    foreach ($d in $vjoyDevice) {
+        if ($d.Status -ne 'OK') { Write-Warn2 "$($d.FriendlyName): status $($d.Status)" }
+    }
+} else {
+    Write-Bad 'The vJoy driver is not installed.'
+    Write-Step 'Install vJoy 2.2.2.0 (the Brunner Innovation build). It is signed with'
+    Write-Step 'an EV certificate and attestation-signed by Microsoft, so it installs on'
+    Write-Step 'current Windows 11 with Secure Boot and Core Isolation left on.'
+    Write-Step 'Older 2.1.x builds use an expired certificate and will not load.'
+}
+
+if ($vjoyDll) {
+    $version = (Get-Item $vjoyDll).VersionInfo.FileVersion
+    Write-Good "vJoyInterface.dll (x64) found: $vjoyDll  [$version]"
+} else {
+    Write-Warn2 'vJoyInterface.dll (x64) not found in the usual place.'
+    Write-Step 'The bridge looks in Program Files\vJoy\x64 and next to its own exe.'
+}
+
+Write-Host ''
+Write-Host '  Device 1 must be configured in vJoyConf with:' -ForegroundColor Gray
+Write-Host '    - axes X, Y and Z enabled' -ForegroundColor Gray
+Write-Host '    - at least 15 buttons' -ForegroundColor Gray
+Write-Host '    - one POV hat (4-direction discrete)' -ForegroundColor Gray
+Write-Host '    - "Enable Effects" ticked, or no force will reach the wheel' -ForegroundColor Gray
+
+# ---------------------------------------------------------------------------
+
+Write-Heading 'HidHide (optional but recommended)'
+
+$hidHide = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+    Where-Object { $_.FriendlyName -like '*HidHide*' }
+
+if ($hidHide) {
+    Write-Good 'HidHide is installed.'
+    Write-Step 'Hide the physical wheel from games so they bind to the vJoy device'
+    Write-Step 'instead of seeing both, and allow-list the bridge executable.'
+} else {
+    Write-Warn2 'HidHide is not installed.'
+    Write-Step 'Without it, games will see both the real wheel and the vJoy device.'
+    Write-Step 'Most let you pick, so this is only a convenience.'
+}
+
+# ---------------------------------------------------------------------------
+
+if ($Raw) {
+    Write-Heading 'Raw (WinUSB) mode'
+
+    Write-Host '  Raw mode lets the bridge send output packets of any shape to the'
+    Write-Host '  receiver, which is the only way to reach a force command that XInput'
+    Write-Host '  does not expose. The trade-off is that the receiver stops being an'
+    Write-Host '  XInput device while WinUSB owns it.'
+    Write-Host ''
+    Write-Host '  To switch over:' -ForegroundColor Gray
+    Write-Host '    1. Download Zadig (zadig.akeo.ie).' -ForegroundColor Gray
+    Write-Host '    2. Options > List All Devices.' -ForegroundColor Gray
+    Write-Host '    3. Select the Xbox 360 Wireless Receiver.' -ForegroundColor Gray
+    Write-Host '    4. Pick WinUSB as the target driver and press Replace Driver.' -ForegroundColor Gray
+    Write-Host ''
+    Write-Host '  To switch back: Device Manager > the receiver > Update driver >' -ForegroundColor Gray
+    Write-Host '  Browse > Let me pick > Xbox 360 Peripherals > Xbox 360 Wireless' -ForegroundColor Gray
+    Write-Host '  Receiver for Windows. Or just uninstall the device with "delete the' -ForegroundColor Gray
+    Write-Host '  driver software" ticked and re-plug it.' -ForegroundColor Gray
+}
+
+# ---------------------------------------------------------------------------
+
+Write-Heading 'Next'
+
+Write-Host '  Run the bridge''s own check, which goes further than this script:'
+Write-Host '    x360wheel info' -ForegroundColor White
+Write-Host ''
+Write-Host '  Then, with the AC adapter plugged in and your hands off the wheel:'
+Write-Host '    x360wheel discover' -ForegroundColor White
+Write-Host ''

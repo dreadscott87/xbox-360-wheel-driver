@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Checks the pure maths in the bridge: force decoding, waveform shapes,
+    condition effects, output mapping and axis shaping. It compiles the
+    relevant sources directly rather than referencing the main project, so it
+    can run on any platform; none of the code under test touches Windows.
+
+    Run from the repository root with: dotnet run (see README).
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>X360WheelBridge</RootNamespace>
+    <NoWarn>CA1416;CS8618</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Tests.cs" />
+    <Compile Include="../../src/X360WheelBridge/AppConfig.cs" />
+    <Compile Include="../../src/X360WheelBridge/Ffb/FfbEffectState.cs" />
+    <Compile Include="../../src/X360WheelBridge/Ffb/FfbEngine.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/ForceMapper.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/AxisShaping.cs" />
+    <Compile Include="../../src/X360WheelBridge/Native/VJoy.cs" />
+    <Compile Include="../../src/X360WheelBridge/Native/XInput.cs" />
+  </ItemGroup>
+
+</Project>

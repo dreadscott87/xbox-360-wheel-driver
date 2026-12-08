@@ -1,0 +1,274 @@
+using X360WheelBridge;
+using X360WheelBridge.Diagnostics;
+using X360WheelBridge.Wheel;
+
+Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+var arguments = args.ToList();
+string command = arguments.FirstOrDefault(a => !a.StartsWith('-')) ?? "run";
+if (arguments.Count > 0 && !arguments[0].StartsWith('-'))
+    arguments.RemoveAt(0);
+
+bool HasFlag(string name) => arguments.RemoveAll(a =>
+    a.Equals("--" + name, StringComparison.OrdinalIgnoreCase)) > 0;
+
+string? Option(string name)
+{
+    int index = arguments.FindIndex(a => a.Equals("--" + name, StringComparison.OrdinalIgnoreCase));
+    if (index < 0 || index + 1 >= arguments.Count)
+        return null;
+    string value = arguments[index + 1];
+    arguments.RemoveRange(index, 2);
+    return value;
+}
+
+if (command is "help" or "--help" or "-h" or "/?")
+{
+    PrintUsage();
+    return 0;
+}
+
+string? configOption = Option("config");
+bool verboseFlag = HasFlag("verbose");
+bool deepFlag = HasFlag("deep");
+bool interactiveFlag = HasFlag("interactive");
+bool rightChannelFlag = HasFlag("right");
+string? backendOption = Option("backend");
+
+AppConfig config;
+string configPath;
+try
+{
+    config = AppConfig.Load(configOption, out configPath);
+}
+catch (Exception ex)
+{
+    Console.Error.WriteLine($"Could not read the config file: {ex.Message}");
+    return 1;
+}
+
+if (verboseFlag)
+    config.Verbose = true;
+if (backendOption is not null)
+{
+    if (!Enum.TryParse<WheelBackendKind>(backendOption, ignoreCase: true, out var parsed))
+    {
+        Console.Error.WriteLine($"Unknown backend '{backendOption}'. Use XInput, Raw or Auto.");
+        return 1;
+    }
+    config.Backend = parsed;
+}
+config.Validate();
+
+using var cancellation = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    cancellation.Cancel();
+};
+
+switch (command.ToLowerInvariant())
+{
+    case "info":
+        return Commands.Info(config, configPath);
+
+    case "exports":
+        return ExportScan.Run();
+
+    case "init":
+        return WriteDefaultConfig(configOption ?? AppConfig.DefaultPath);
+
+    case "monitor":
+        return WithBackend(backend => Commands.Monitor(backend, cancellation.Token));
+
+    case "discover":
+        return WithBackend(backend => MotorDiscovery.Run(config, backend, deepFlag, interactiveFlag));
+
+    case "characterize":
+    case "characterise":
+        return WithBackend(backend => Commands.Characterize(backend, rightChannelFlag));
+
+    case "force":
+    {
+        if (arguments.Count < 2 ||
+            !byte.TryParse(arguments[0], out byte left) ||
+            !byte.TryParse(arguments[1], out byte right))
+        {
+            Console.Error.WriteLine("Usage: x360wheel force <left 0-255> <right 0-255> [duration-ms]");
+            return 1;
+        }
+        int duration = arguments.Count > 2 && int.TryParse(arguments[2], out int d) ? d : 2000;
+        return WithBackend(backend => Commands.Force(backend, left, right, duration));
+    }
+
+    case "run":
+        return Run();
+
+    default:
+        Console.Error.WriteLine($"Unknown command '{command}'.");
+        PrintUsage();
+        return 1;
+}
+
+// ---------------------------------------------------------------------------
+
+int WithBackend(Func<IWheelBackend, int> action)
+{
+    var backend = OpenBackend(config);
+    if (backend is null)
+        return 1;
+
+    try
+    {
+        return action(backend);
+    }
+    finally
+    {
+        backend.Dispose();
+    }
+}
+
+int Run()
+{
+    var backend = OpenBackend(config);
+    if (backend is null)
+        return 1;
+
+    using (backend)
+    {
+        using var feeder = new VJoyFeeder(config.VJoyDeviceId);
+        if (!feeder.Acquire(out string error))
+        {
+            Console.Error.WriteLine($"vJoy: {error}");
+            Console.Error.WriteLine("Run 'x360wheel info' for a full check of the setup.");
+            return 1;
+        }
+
+        BridgeRunner runner;
+        try
+        {
+            runner = new BridgeRunner(config, backend, feeder);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+
+        using (runner)
+        {
+            Console.WriteLine();
+            Console.WriteLine($"Wheel:  {backend.Name} - {backend.Description}");
+            Console.WriteLine($"vJoy:   device {feeder.DeviceId}, {feeder.ButtonCount} buttons, " +
+                              $"force feedback {(feeder.HasFfb ? "enabled" : "DISABLED")}");
+            Console.WriteLine($"Axes:   steering {config.SteeringAxis}, throttle {config.ThrottleAxis}, " +
+                              $"brake {config.BrakeAxis}" +
+                              (config.CombinedPedalsAxis.Equals("none", StringComparison.OrdinalIgnoreCase)
+                                  ? "" : $", combined {config.CombinedPedalsAxis}"));
+            if (backend is RawBackend raw)
+                Console.WriteLine($"Force:  {raw.ForcePacketDescription}  mode {config.Ffb.OutputMode}");
+            else
+                Console.WriteLine($"Force:  vibration channels, mode {config.Ffb.OutputMode}");
+
+            if (!feeder.HasFfb)
+            {
+                Console.WriteLine();
+                Console.WriteLine("Warning: force feedback is not enabled on this vJoy device, so games");
+                Console.WriteLine("         cannot send any forces. Turn it on in vJoyConf.");
+            }
+
+            Console.WriteLine();
+            Console.WriteLine("Bridging. Point the game at the vJoy device. Ctrl+C to stop.");
+            Console.WriteLine();
+
+            runner.Run(cancellation.Token);
+        }
+    }
+
+    Console.WriteLine();
+    Console.WriteLine("Stopped.");
+    return 0;
+}
+
+IWheelBackend? OpenBackend(AppConfig cfg)
+{
+    var errors = new List<string>();
+
+    if (cfg.Backend is WheelBackendKind.Raw or WheelBackendKind.Auto)
+    {
+        var raw = RawBackend.Open(cfg.RawPadIndex, cfg.Ffb, out string rawError);
+        if (raw is not null)
+        {
+            raw.SetLed(cfg.RawPadIndex);
+            return raw;
+        }
+        errors.Add(rawError);
+
+        if (cfg.Backend == WheelBackendKind.Raw)
+        {
+            Console.Error.WriteLine("Raw backend: " + rawError);
+            return null;
+        }
+    }
+
+    if (cfg.Backend is WheelBackendKind.XInput or WheelBackendKind.Auto)
+    {
+        var xinput = XInputBackend.Open(cfg.XInputUserIndex, cfg.RequireWheelSubtype, cfg.Ffb, out string xError);
+        if (xinput is not null)
+            return xinput;
+        errors.Add(xError);
+    }
+
+    Console.Error.WriteLine("Could not open the wheel:");
+    foreach (string error in errors.Where(e => !string.IsNullOrWhiteSpace(e)))
+        Console.Error.WriteLine("  " + error);
+    Console.Error.WriteLine();
+    Console.Error.WriteLine("Run 'x360wheel info' for a full check of the setup.");
+    return null;
+}
+
+int WriteDefaultConfig(string path)
+{
+    if (File.Exists(path))
+    {
+        Console.Write($"{path} already exists. Overwrite? [y/N] ");
+        if (!(Console.ReadLine() ?? "").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("Left it alone.");
+            return 0;
+        }
+    }
+
+    new AppConfig().Save(path);
+    Console.WriteLine($"Wrote default config to {path}");
+    return 0;
+}
+
+void PrintUsage()
+{
+    Console.WriteLine("""
+        x360wheel - Xbox 360 Wireless Racing Wheel bridge for Windows
+
+        Usage: x360wheel <command> [options]
+
+        Commands:
+          run                Bridge the wheel to the vJoy device (default).
+          info               Check XInput, the receiver, and vJoy, and report problems.
+          exports            Dump XInput's export table, including unnamed ordinals.
+          init               Write a config file full of defaults.
+          monitor            Show live input from the wheel.
+          discover           Search for an output command that drives the wheel's motor.
+          characterize       Sweep one force channel to learn what its values mean.
+          force <l> <r> [ms] Drive the force channels directly.
+
+        Options:
+          --config <path>    Config file to use.
+          --backend <kind>   XInput, Raw or Auto - overrides the config file.
+          --verbose          Log every force feedback packet the game sends.
+          --deep             discover: also try undocumented command bytes.
+          --interactive      discover: ask after each candidate whether you felt it.
+          --right            characterize: sweep the right channel instead of the left.
+
+        Start with 'x360wheel info'.
+        """);
+}
