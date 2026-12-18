@@ -232,5 +232,75 @@ Console.WriteLine("Axis shaping");
 }
 
 Console.WriteLine();
+Console.WriteLine("Effect force output (raw mode)");
+{
+    Check("torque +1 is magnitude +127 (rim right)", EffectForceOutput.ToMagnitude(1.0) == 127, "");
+    Check("torque -1 is magnitude -127 (rim left)", EffectForceOutput.ToMagnitude(-1.0) == -127, "");
+    Check("torque beyond full scale clamps", EffectForceOutput.ToMagnitude(-3.0) == -127, "");
+    Check("torque 0.25 is magnitude 32", EffectForceOutput.ToMagnitude(0.25) == 32,
+        EffectForceOutput.ToMagnitude(0.25).ToString());
+    Check("device gain clamps to 0x40..0x7F",
+        EffectForceOutput.ClampGain(0) == 0x40 && EffectForceOutput.ClampGain(0x200) == 0x7F, "");
+
+    var sent = new List<byte[]>();
+    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0 });
+    bool Is(byte[] p, byte[] want) => p.AsSpan().SequenceEqual(want);
+    int Count(byte[] want) => sent.Count(p => Is(p, want));
+
+    fx.Update(10);
+    Check("first update sets the effect up", fx.IsActive && fx.Setups == 1, $"setups {fx.Setups}");
+    Check("setup resets the wheel first", sent.Count > 0 && Is(sent[0], WheelProtocol.DeviceControl(0x04)), "");
+    Check("setup switches the autocentre off", Count(WheelProtocol.DeviceControl(0x10)) == 1, "");
+    Check("setup creates exactly one effect", Count(WheelProtocol.CreateConstant(1, 0xFF)) == 1, "");
+    Check("setup starts the effect", Count(WheelProtocol.Start(1)) == 1, "");
+    Check("no setup packet is on the never-send list",
+        sent.All(p => WheelProtocol.WhyDangerous(p) is null), "");
+
+    int afterSetup = sent.Count;
+    fx.Update(10);
+    Check("an unchanged magnitude sends nothing", sent.Count == afterSetup, $"{sent.Count - afterSetup} sent");
+
+    for (int i = 0; i < 5; i++)
+    {
+        Thread.Sleep(10);
+        fx.Update((sbyte)(20 + i));
+    }
+    var updates = sent.Skip(afterSetup).ToList();
+    Check("each change is one live parameter update", updates.Count == 5
+        && updates.All(p => p.Length >= 7 && p[4] == WheelProtocol.ConstantParams(1, 0)[4]),
+        $"{updates.Count} packets");
+    Check("updates never create another effect", Count(WheelProtocol.CreateConstant(1, 0xFF)) == 1, "");
+    Check("last magnitude is tracked", fx.LastMagnitude == 24, fx.LastMagnitude.ToString());
+
+    fx.Update(-30);
+    Check("updates are rate-limited to one per 8 ms", fx.LastMagnitude == 24, fx.LastMagnitude.ToString());
+
+    fx.Invalidate();
+    Thread.Sleep(1050);   // setups are at most once a second
+    fx.Update(0);
+    Check("a reconnect sets the effect up again", fx.Setups == 2, $"setups {fx.Setups}");
+
+    sent.Clear();
+    fx.Shutdown();
+    Check("shutdown stops the effect", Count(WheelProtocol.Stop(1)) == 1, "");
+    Check("shutdown frees the effect", Count(WheelProtocol.Free(1)) == 1, "");
+    Check("shutdown turns the autocentre back on",
+        sent.Count > 0 && sent.Any(p => Is(p, WheelProtocol.DeviceControl(0x20))), "");
+
+    var keep = new List<byte[]>();
+    new EffectForceOutput(p => keep.Add(p), new FfbConfig { KeepWheelAutocentre = true }).Update(0);
+    Check("KeepWheelAutocentre leaves the autocentre on",
+        keep.Any(p => p.AsSpan().SequenceEqual(WheelProtocol.DeviceControl(0x20)))
+        && !keep.Any(p => p.AsSpan().SequenceEqual(WheelProtocol.DeviceControl(0x10))), "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Never-send list");
+{
+    Check("power-off 00 00 08 C0 is refused", WheelProtocol.WhyDangerous(new byte[] { 0, 0, 8, 0xC0 }) is not null, "");
+    Check("LED 00 00 08 46 is allowed", WheelProtocol.WhyDangerous(new byte[] { 0, 0, 8, 0x46 }) is null, "");
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

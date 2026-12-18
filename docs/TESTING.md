@@ -7,6 +7,12 @@ reporting back before moving on.
 Have ready: the receiver, the wheel, **the wheel's AC adapter**, and somewhere
 the wheel can turn freely without being held.
 
+**Status (December 2026):** steps 0–2 and the raw-mode steps 1–6 below have
+been run on hardware. The force feedback motor answers the effect-upload
+protocol (`ffbtest` drove the rim both ways), not the rumble bytes. What is
+left: raw step 7 (`torque` and `ffbdemo`, the run-time force path), then steps
+5–6 (vJoy and a game) with the receiver on WinUSB.
+
 ---
 
 ## Step 0 — Build
@@ -182,6 +188,10 @@ Expected: device 1 exists, has the axes, and force feedback is enabled.
 .\x360wheel.exe run
 ```
 
+With the receiver on WinUSB, the header should say
+`Force: wheel force feedback motor (constant-force effect)`. On XInput it says
+rumble only: XInput cannot drive the steering motor.
+
 Open `joy.cpl` and select the vJoy device. Turn the wheel and press the pedals.
 
 **Report:** whether the vJoy axes track the wheel, and whether the steering is
@@ -194,9 +204,16 @@ smooth or steppy.
 With `x360wheel run --verbose` running, start a game that has force feedback,
 bind the vJoy device, and drive.
 
+Use the raw backend (receiver on WinUSB), which is what `Auto` picks when it
+is available. The status line's `mm` is the magnitude currently sent to the
+wheel (−127…127, + = right).
+
 **Report:**
 - whether `pkts` in the status line climbs once you are driving (that is the
   game uploading effects)
+- whether `mm` moves, and whether the wheel pushes **against** the corner
+  (self-aligning). If it pulls *into* the corner, set `Ffb.InvertForce`: games
+  differ in the sign convention of DirectInput constant force
 - what the `--verbose` log says the game is creating — constant force, spring,
   damper, periodic
 - what the wheel actually does
@@ -279,7 +296,34 @@ That is the expected outcome, and the point at which raw mode earns its keep.
    repeats) and the wheel's replies for `--gap` ms (300) after it. It refuses
    the never-send list unless given `--unsafe`.
 
-Send me the full `ffbtest` output from step 6, and `discover-results.json` from
+7. **The run-time force path, without vJoy.** `run` drives the wheel through
+   one long-lived constant-force effect: it is set up once per connection and
+   each torque change is a single `08 01 MM` update (PROTOCOL.md 4.0.3).
+   `torque` and `ffbdemo` use exactly that output:
+
+   ```powershell
+   .\x360wheel.exe torque 32 3000       # hold +32 for 3 s: rim goes right
+   .\x360wheel.exe torque -32 3000      # rim goes left
+   .\x360wheel.exe torque 32 10000      # 10 s: longer than the effect's own
+                                        # duration, so this proves the keepalive
+   .\x360wheel.exe ffbdemo              # sine, amplitude 32, period 4 s, 20 s
+   .\x360wheel.exe ffbdemo --force 64 --period 2 --seconds 10
+   ```
+
+   `torque` bypasses the config. `ffbdemo` goes through the same mapping as
+   `run` (`MinForcePercent`, `MaxForcePercent`, `OutputSmoothing`,
+   `WheelDeviceGain`). Each prints the steering every 250 ms, every reply from
+   the wheel, and at the end the counts of setups, updates and rejections.
+
+   **Expect:** `torque` holds the rim to one side for the whole time,
+   including the 10 s run (if the force fades after ~3-4 s, the keepalive is not
+   working). `ffbdemo` swings the rim slowly left and right. Both end with
+   `setups 1` and `rejections 0`. Afterwards the wheel's own centring should be
+   back. Also try switching the wheel off and on during an `ffbdemo`: it should
+   pick up again by itself (`setups 2`).
+
+Send me the full `ffbtest` output from step 6, the `torque` and `ffbdemo` output
+from step 7, and `discover-results.json` from
 step 4 and from each raw run. Between the
 deflection numbers and what you felt, that is enough to work out what the wheel
 responds to and to widen the search in the right direction.

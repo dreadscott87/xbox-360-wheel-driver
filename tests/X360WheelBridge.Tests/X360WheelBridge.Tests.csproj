@@ -2,7 +2,8 @@
 
   <!--
     Checks the pure maths in the bridge: force decoding, waveform shapes,
-    condition effects, output mapping and axis shaping. It compiles the
+    condition effects, output mapping, axis shaping and the effect-protocol
+    force output. It compiles the
     relevant sources directly rather than referencing the main project, so it
     can run on any platform; none of the code under test touches Windows.
 
@@ -26,6 +27,8 @@
     <Compile Include="../../src/X360WheelBridge/Ffb/FfbEngine.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/ForceMapper.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/AxisShaping.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/WheelProtocol.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/EffectForceOutput.cs" />
     <Compile Include="../../src/X360WheelBridge/Native/VJoy.cs" />
     <Compile Include="../../src/X360WheelBridge/Native/XInput.cs" />
   </ItemGroup>

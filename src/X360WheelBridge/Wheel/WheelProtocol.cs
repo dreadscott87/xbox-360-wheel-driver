@@ -146,8 +146,10 @@ public static class WheelProtocol
                 case 0x9:
                     return $"ACK block load: {AckStatus(low)} (status {low:X}, checksum {cc:X2})";
                 case 0xA:
-                    return $"ACK effect operation / 0B: status {low:X} (bit 8 = sequence toggle{((low & 0x8) != 0 ? ", set" : "")}), " +
-                           $"reply {cc:X2}{DescribeOperationReply(cc)}";
+                    // Bit 8 of S alternates with every 0B packet (a sequence
+                    // toggle): A0 and A8 are both fine, A8 is NOT "memory full".
+                    return $"ACK effect operation (0B): ok, sequence {((low & 0x8) != 0 ? 1 : 0)}" +
+                           $"{((low & 0x7) != 0 ? $", status bits {low & 0x7:X}" : "")}, reply {cc:X2}{DescribeOperationReply(cc)}";
                 case 0x8:
                     return $"device state (register 8) {cc:X2}: {DescribeDeviceState(cc)}";
                 case 0x1 when d[3] == 0x13 || d[3] == 0x17:
@@ -182,7 +184,7 @@ public static class WheelProtocol
         0x4 => "REJECTED",
         0x5 => "parameter block REJECTED",
         0x6 => "free: nothing loaded",
-        0x8 => "EFFECT MEMORY FULL (reset with 00 00 0B 04)",
+        0x8 => "effect memory full (only meaningful as the reply to a create; reset with 00 00 0B 04)",
         _ => "unknown status",
     };
 

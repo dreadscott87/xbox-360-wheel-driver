@@ -59,6 +59,13 @@ public sealed class RawBackend : IWheelBackend
     private readonly HashSet<string> _otherSeen = new();
 
     private readonly int _slot;
+    private readonly EffectForceOutput? _effect;
+
+    /// <summary>
+    /// The effect-upload force output (real torque), or null when
+    /// Ffb.RawForceMode is RumblePacket.
+    /// </summary>
+    public EffectForceOutput? EffectOutput => _effect;
     private readonly object _writeGate = new();
 
     private RawBackend(SafeFileHandle device, IntPtr rootInterface, IntPtr iface,
@@ -74,6 +81,8 @@ public sealed class RawBackend : IWheelBackend
         _mapper = new ForceMapper(ffb);
         _throttle = new OutputThrottle(ffb.ResendIntervalMs);
         (_forceTemplate, _leftIndex, _rightIndex) = ParseForceTemplate(ffb.RawForcePacket);
+        if (ffb.RawForceMode == RawForceMode.Effect)
+            _effect = new EffectForceOutput(packet => SendRawPacket(packet), ffb);
 
         _reader = new Thread(ReadLoop) { IsBackground = true, Name = "x360wheel-usb-reader" };
         _reader.Start();
@@ -346,6 +355,7 @@ public sealed class RawBackend : IWheelBackend
                 // and a reconnected wheel may be anywhere.
                 _presence = Presence.Absent;
                 _hasReport = false;
+                _effect?.Invalidate();   // the wheel forgets its effects when it drops
             }
         }
 
@@ -356,6 +366,14 @@ public sealed class RawBackend : IWheelBackend
         // decoded as controls.
         if (d[1] != 0x01 || d.Length < 18 || d[4] != 0x00)
         {
+            // Block-load ACK 00 00 00 9S: S = 4/5 means a block of ours was
+            // rejected, so the effect is not what we think - set it up again.
+            // (S = 8, memory full, cannot follow our own create: setup resets
+            // the effect memory first. AS replies to 0B use bit 8 as a
+            // sequence toggle, not an error.)
+            if (d.Length >= 5 && d[0] == 0 && d[1] == 0 && d[2] == 0 && (d[3] >> 4) == 0x9
+                && ((d[3] & 0x0F) == 0x4 || (d[3] & 0x0F) == 0x5))
+                _effect?.OnRejected();
             NoteOther(d);
             return;
         }
@@ -391,6 +409,7 @@ public sealed class RawBackend : IWheelBackend
         if (_presence == Presence.Present)
             return;
         _presence = Presence.Present;
+        _effect?.Invalidate();   // a (re)joined wheel has none of our host state
         ThreadPool.QueueUserWorkItem(_ => { try { if (_running) SetLed(); } catch { /* best effort */ } });
     }
 
@@ -416,10 +435,29 @@ public sealed class RawBackend : IWheelBackend
         return _hasReport && _presence != Presence.Absent;
     }
 
+    /// <summary>
+    /// Applies a signed torque (-1 left .. +1 right). In Effect mode this is a
+    /// live update of the wheel's constant-force effect (+ = rim right, as
+    /// measured on hardware); call it every FFB tick, which also keeps the
+    /// effect alive. In RumblePacket mode it drives the two rumble channels.
+    /// </summary>
     public void SetForce(double torque)
     {
+        if (_effect is not null)
+        {
+            _effect.Update(EffectForceOutput.ToMagnitude(_mapper.Shape(torque)));
+            return;
+        }
         var (left, right) = _mapper.Map(torque);
         SetForceChannels(left, right);
+    }
+
+    /// <summary>Effect mode only: sets the raw magnitude, -127..127, bypassing the mapping.</summary>
+    public void SetEffectMagnitude(sbyte magnitude)
+    {
+        if (_effect is null)
+            throw new InvalidOperationException("Ffb.RawForceMode is RumblePacket; set it to Effect.");
+        _effect.Update(magnitude);
     }
 
     public void SetForceChannels(byte left, byte right)
@@ -512,11 +550,14 @@ public sealed class RawBackend : IWheelBackend
         _throttle.Invalidate();
         _mapper.Reset();
         SetForceChannels(0, 0);
+        _effect?.Zero();
     }
 
     public void Dispose()
     {
         try { StopForce(); } catch { /* the device may already be gone */ }
+        // Stop and free the effect and give the wheel its autocentre back.
+        try { _effect?.Shutdown(); } catch { }
 
         _running = false;
         try { WinUsb.AbortPipe(_interface, _inPipe); } catch { }

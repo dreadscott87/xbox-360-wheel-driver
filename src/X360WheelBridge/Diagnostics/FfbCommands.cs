@@ -160,6 +160,91 @@ public static class FfbCommands
         return 0;
     }
 
+    /// <summary>
+    /// x360wheel torque &lt;MM&gt; [ms]: holds one magnitude (-127..127, + = right)
+    /// through the same effect output `run` uses, keepalive included.
+    /// </summary>
+    public static int Torque(RawBackend raw, int magnitude, int ms, CancellationToken token)
+    {
+        var effect = raw.EffectOutput;
+        if (effect is null)
+        {
+            Console.Error.WriteLine("Ffb.RawForceMode is RumblePacket in the config; set it to Effect.");
+            return 1;
+        }
+        sbyte mm = (sbyte)Math.Clamp(magnitude, -127, 127);
+        ms = Math.Clamp(ms, 100, 30_000);
+        Console.WriteLine($"Holding magnitude {mm:+0;-0;0} of 127 ({(mm > 0 ? "rim right" : mm < 0 ? "rim left" : "no force")}) " +
+                          $"for {ms} ms through the run-time effect output. Ctrl+C stops it.");
+        WheelState.WaitForReport(raw, out var start, timeoutMs: 500, prompt: false);
+
+        using var log = new InPacketLog(raw);
+        var clock = Stopwatch.StartNew();
+        long nextTrace = 0;
+        while (clock.ElapsedMilliseconds < ms && !token.IsCancellationRequested)
+        {
+            raw.SetEffectMagnitude(mm);   // every tick: also the keepalive
+            if (clock.ElapsedMilliseconds >= nextTrace)
+            {
+                raw.TryRead(out var r);
+                Console.WriteLine($"  {clock.ElapsedMilliseconds,6} ms  steering {r.SteeringNormalized:+0.000;-0.000}");
+                log.PrintPending();
+                nextTrace += 250;
+            }
+            Thread.Sleep(10);
+        }
+        raw.SetEffectMagnitude(0);
+        log.PrintFor(150, CancellationToken.None);
+        raw.TryRead(out var end);
+        Console.WriteLine($"Steering moved {end.SteeringNormalized - start.SteeringNormalized:+0.000;-0.000} " +
+                          $"(setups {effect.Setups}, updates {effect.Updates}, rejections {effect.Rejections}).");
+        Console.WriteLine("Releasing: stop, free, autocentre on.");
+        return 0;
+    }
+
+    /// <summary>
+    /// x360wheel ffbdemo: a slow sine torque through the full run-time path
+    /// (Ffb config window and gains, effect output, keepalive) without vJoy.
+    /// </summary>
+    public static int Demo(RawBackend raw, int amplitude, double periodSeconds, int seconds, CancellationToken token)
+    {
+        if (raw.EffectOutput is null)
+        {
+            Console.Error.WriteLine("Ffb.RawForceMode is RumblePacket in the config; set it to Effect.");
+            return 1;
+        }
+        double amp = Math.Clamp(amplitude, 1, 127) / 127.0;
+        periodSeconds = Math.Clamp(periodSeconds, 0.5, 30);
+        seconds = Math.Clamp(seconds, 1, 600);
+        Console.WriteLine($"Sine torque, amplitude {amp:0.00} of full scale, period {periodSeconds:0.0} s, for {seconds} s.");
+        Console.WriteLine("Goes through Ffb.MinForcePercent/MaxForcePercent/OutputSmoothing like `run` does.");
+        Console.WriteLine("AC adapter in, space around the wheel. Ctrl+C stops it.");
+
+        using var log = new InPacketLog(raw);
+        var clock = Stopwatch.StartNew();
+        long nextTrace = 0;
+        while (clock.Elapsed.TotalSeconds < seconds && !token.IsCancellationRequested)
+        {
+            double torque = amp * Math.Sin(2 * Math.PI * clock.Elapsed.TotalSeconds / periodSeconds);
+            raw.SetForce(torque);
+            if (clock.ElapsedMilliseconds >= nextTrace)
+            {
+                raw.TryRead(out var r);
+                Console.WriteLine($"  {clock.Elapsed.TotalSeconds,5:0.0} s  torque {torque:+0.00;-0.00}  " +
+                                  $"magnitude {raw.EffectOutput.LastMagnitude,4}  steering {r.SteeringNormalized:+0.000;-0.000}");
+                log.PrintPending();
+                nextTrace += 250;
+            }
+            Thread.Sleep(10);   // ~100 Hz, as run's FFB loop
+        }
+        raw.SetForce(0);
+        log.PrintFor(150, CancellationToken.None);
+        var e = raw.EffectOutput;
+        Console.WriteLine($"Done (setups {e.Setups}, updates {e.Updates}, rejections {e.Rejections}). " +
+                          "Releasing: stop, free, autocentre on.");
+        return 0;
+    }
+
     // -----------------------------------------------------------------------
 
     private readonly record struct PhaseResult(double Start, double End, double Min, double Max, int Reports);

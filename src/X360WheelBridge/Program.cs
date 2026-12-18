@@ -119,6 +119,29 @@ switch (command.ToLowerInvariant())
         return WithRawBackend(raw => FfbCommands.FfbTest(raw, force, ms, cancellation.Token));
     }
 
+    case "torque":
+    {
+        if (arguments.Count < 1 || !int.TryParse(arguments[0], out int mm))
+        {
+            Console.Error.WriteLine("Usage: x360wheel torque <magnitude -127..127> [ms]   (+ = rim right)");
+            return 1;
+        }
+        int ms = arguments.Count > 1 && int.TryParse(arguments[1], out int t) ? t : 2000;
+        return WithRawBackend(raw => FfbCommands.Torque(raw, mm, ms, cancellation.Token));
+    }
+
+    case "ffbdemo":
+    {
+        string? forceText = Option("force");
+        string? secondsText = Option("seconds");
+        string? periodText = Option("period");
+        int amplitude = forceText is not null && int.TryParse(forceText, out int f) ? Math.Abs(f) : 32;
+        int seconds = secondsText is not null && int.TryParse(secondsText, out int sec) ? sec : 20;
+        double period = periodText is not null && double.TryParse(periodText,
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double per) ? per : 4.0;
+        return WithRawBackend(raw => FfbCommands.Demo(raw, amplitude, period, seconds, cancellation.Token));
+    }
+
     case "run":
         return Run();
 
@@ -202,10 +225,15 @@ int Run()
                               $"brake {config.BrakeAxis}" +
                               (config.CombinedPedalsAxis.Equals("none", StringComparison.OrdinalIgnoreCase)
                                   ? "" : $", combined {config.CombinedPedalsAxis}"));
-            if (backend is RawBackend raw)
-                Console.WriteLine($"Force:  {raw.ForcePacketDescription}  mode {config.Ffb.OutputMode}");
+            if (backend is RawBackend { EffectOutput: not null })
+                Console.WriteLine($"Force:  wheel force feedback motor (constant-force effect), device gain " +
+                                  $"0x{config.Ffb.WheelDeviceGain:X2}, wheel autocentre " +
+                                  $"{(config.Ffb.KeepWheelAutocentre ? "kept on" : "off while bridging")}");
+            else if (backend is RawBackend raw)
+                Console.WriteLine($"Force:  rumble packet {raw.ForcePacketDescription}  mode {config.Ffb.OutputMode} (vibration only)");
             else
-                Console.WriteLine($"Force:  vibration channels, mode {config.Ffb.OutputMode}");
+                Console.WriteLine($"Force:  vibration channels, mode {config.Ffb.OutputMode} (XInput: rumble only, " +
+                                  "no steering torque - use the raw backend for real force feedback)");
 
             if (!feeder.HasFfb)
             {
@@ -300,6 +328,10 @@ void PrintUsage()
                              wheel's replies. Dangerous packets are refused.
           ffbtest            Raw mode: gentle constant-force test (+N, -N, 0) using the
                              wheel's effect-upload protocol, with position trace.
+          torque <m> [ms]    Raw mode: hold magnitude m (-127..127, + = right) through
+                             the same force output 'run' uses.
+          ffbdemo            Raw mode: slow sine torque through the full 'run' force
+                             path (config window, keepalive) - no vJoy needed.
 
         Options:
           --config <path>    Config file to use.
@@ -313,6 +345,9 @@ void PrintUsage()
           --unsafe           send: allow packets on the danger list (power-off, resets).
           --force <n>        ffbtest: magnitude 1-127 (32).
           --ms <ms>          ffbtest: length of each phase, 200-2000 (1500).
+          --force <n>        ffbdemo: sine amplitude 1-127 (32).
+          --seconds <s>      ffbdemo: how long to run (20).
+          --period <s>       ffbdemo: sine period in seconds (4).
 
         Start with 'x360wheel info'.
         """);

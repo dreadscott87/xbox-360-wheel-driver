@@ -264,6 +264,7 @@ public sealed class BridgeRunner : IDisposable
         Console.Write($"\rsteer {bar} {report.SteeringNormalized,6:+0.00;-0.00} | " +
                       $"thr {report.Accelerator,3} brk {report.Brake,3} | " +
                       $"force {force} {status.Torque,6:+0.00;-0.00} | " +
+                      (_backend is RawBackend { EffectOutput: { } fx } ? $"mm {fx.LastMagnitude,4} " : "") +
                       $"fx {status.ActiveEffects}/{status.AllocatedEffects} " +
                       $"pkts {_engine.PacketCount}   ");
     }

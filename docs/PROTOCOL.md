@@ -389,6 +389,10 @@ bit `8` is a sequence toggle, and `CC` carries per-slot "not ready" bits (`01`,
 complete **[x360tw]**. Effect memory fills after roughly 55–110 creates even
 with frees in between; a reset (`0B 04`) clears it **[x360tw]**.
 
+On hardware, a start (`0B 08 00 01`) was answered `A8` and the force still
+applied. So `A8` is "ok, toggle set", not "memory full". Read status `8` as
+memory full only in a `9S` reply to a create **[hw]**.
+
 #### 4.0.6 Registers and device state
 
 `00 00 0R R0`-style reads return `00 00 00 [reg]X YY` **[x360tw]**. Register 5
@@ -429,6 +433,25 @@ The delayed `00 03` reset explains this project's own `discover --deep` result:
 the wheel dropped after "command byte 0x04", which was really the reset from
 "command byte 0x03" arriving two seconds late **[hw]**, consistent with
 [x360tw]'s finding that delayed resets get blamed on later probes.
+
+#### 4.0.9 How the bridge uses it
+
+`run` on the raw backend (`Wheel/EffectForceOutput.cs`):
+
+- **On connect and reconnect**, packets go out about 10 ms apart, with 50 ms
+  after the reset: `0B 04` reset, `0B` gain (`Ffb.WheelDeviceGain`, default
+  `7F`), `0B 10` autocentre off (or `0B 20` with `Ffb.KeepWheelAutocentre`),
+  then create constant index 1 with duration `FF`, parameters, a zero
+  envelope, and start.
+- **Every FFB tick:** `08 01 MM` only when `MM` changes (or every
+  `Ffb.ResendIntervalMs` while non-zero), at most one every 8 ms. Every 2 s a
+  stop and start restarts the finite duration (as x360wheel-ffb does), so a
+  crashed bridge lets go within seconds.
+- **On exit:** `08 01 00`, stop, `0B 03`, free, `0B 20` autocentre on, rumble off.
+- A `9S` ACK with `S` = 4 or 5 triggers a fresh setup, at most once every 5 s.
+
+`MM` = round(torque × 127), where torque is `FfbEngine.ComputeTorque` passed
+through the `ForceMapper` window. +MM turns the rim right **[hw]**.
 
 ### 4.1 What a console game could actually send
 

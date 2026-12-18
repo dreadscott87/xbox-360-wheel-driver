@@ -22,6 +22,22 @@ public enum FfbOutputMode
     BothMotors,
 }
 
+/// <summary>How the raw backend turns torque into something the wheel feels.</summary>
+public enum RawForceMode
+{
+    /// <summary>
+    /// Real steering torque: one constant-force effect uploaded to the wheel
+    /// and updated live (docs/PROTOCOL.md section 4.0). The default.
+    /// </summary>
+    Effect,
+
+    /// <summary>
+    /// The old path: torque mapped onto the two rumble channels of
+    /// <see cref="FfbConfig.RawForcePacket"/>. Vibration only on this wheel.
+    /// </summary>
+    RumblePacket,
+}
+
 public enum WheelBackendKind
 {
     /// <summary>
@@ -132,6 +148,29 @@ public sealed class FfbConfig
     /// on your wheel, it writes that template here.
     /// </summary>
     public string RawForcePacket { get; set; } = "00 01 0F C0 00 {L} {R} 00 00 00 00 00";
+
+    /// <summary>
+    /// Raw backend: Effect (real torque through the wheel's force feedback
+    /// motor) or RumblePacket (the vibration motors, via RawForcePacket).
+    /// The XInput backend can only ever do rumble.
+    /// </summary>
+    public RawForceMode RawForceMode { get; set; } = RawForceMode.Effect;
+
+    /// <summary>
+    /// Raw + Effect: the wheel's own device gain, 64 (0x40, nothing) to 127
+    /// (0x7F, full). It scales every force the wheel produces, its built-in
+    /// autocentre included. Prefer OverallGain / MaxForcePercent for taste;
+    /// this is the hardware ceiling.
+    /// </summary>
+    public int WheelDeviceGain { get; set; } = 0x7F;
+
+    /// <summary>
+    /// Raw + Effect: leave the wheel's built-in centring spring on while the
+    /// bridge drives force feedback. Off by default, because games supply
+    /// their own spring and the two fight. It is always switched back on when
+    /// the bridge stops.
+    /// </summary>
+    public bool KeepWheelAutocentre { get; set; } = false;
 }
 
 public sealed class AppConfig
@@ -233,6 +272,7 @@ public sealed class AppConfig
         Ffb.ResendIntervalMs = Math.Clamp(Ffb.ResendIntervalMs, 0, 5000);
         Ffb.IdleSpringGain = Math.Clamp(Ffb.IdleSpringGain, 0.0, 1.0);
         Ffb.OutputSmoothing = Math.Clamp(Ffb.OutputSmoothing, 0.0, 0.95);
+        Ffb.WheelDeviceGain = Math.Clamp(Ffb.WheelDeviceGain, 0x40, 0x7F);
 
         static void Clamp(object o)
         {
