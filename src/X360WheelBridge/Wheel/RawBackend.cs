@@ -339,12 +339,12 @@ public sealed class RawBackend : IWheelBackend
             }
         }
 
-        // Only a complete input report counts: type 0x00 and a length that
-        // covers the steering field (bytes 6-7). Anything else - status,
-        // battery, link or acknowledgement packets - must not be decoded as
-        // controls, or its zero bytes would read as "steering centred, pedals
-        // up".
-        if (d[1] != 0x01 || d.Length < 18 || d[4] != 0x00 || d[5] < 8)
+        // Only an input report counts: message type 0x01 with payload type
+        // 0x00. Byte 5 is not a usable length on the wheel (seen as 0x02 on
+        // hardware while steering data was valid), so it is not checked.
+        // Status, battery, link and acknowledgement packets must not be
+        // decoded as controls.
+        if (d[1] != 0x01 || d.Length < 18 || d[4] != 0x00)
         {
             NoteOther(d);
             return;
