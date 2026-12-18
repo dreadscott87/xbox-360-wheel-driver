@@ -16,6 +16,8 @@ public sealed class FfbEffectState
     /// was never seen (bridge restarted under a running game).
     /// </summary>
     public bool Inferred;
+    /// <summary>Playing only because it was inferred (no Start seen).</summary>
+    public bool AutoPlayed;
 
     /// <summary>Effect duration in ms, or -1 for infinite.</summary>
     public double DurationMs = -1;
@@ -66,6 +68,7 @@ public sealed class FfbEffectState
     {
         Allocated = false;
         Inferred = false;
+        AutoPlayed = false;
         Playing = false;
         Type = FfbEffectType.None;
         DurationMs = -1;

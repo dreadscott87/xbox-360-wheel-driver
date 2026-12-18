@@ -166,7 +166,12 @@ public sealed class FfbEngine
             if (e is null) return;
 
             e.Allocated = true;
+            // A normal upload can send parameters before the effect report; an
+            // effect that only started playing because it was inferred waits
+            // for the game's real Start.
+            if (e.Inferred && e.AutoPlayed) e.Playing = false;
             e.Inferred = false;
+            e.AutoPlayed = false;
             e.Type = r.EffectType;
             e.DurationMs = r.Duration == 0xFFFF ? -1 : r.Duration;
             e.Gain = r.Gain / 255.0;
@@ -203,6 +208,14 @@ public sealed class FfbEngine
         e.Direction = 0x40;   // east
         e.DirX = 127;
         e.DirY = 0;
+        // The game is still updating it, so as far as it knows the effect is
+        // playing - after a bridge restart no Start may ever come again.
+        if (!e.Playing)
+        {
+            e.Playing = true;
+            e.AutoPlayed = true;
+            e.StartTimeMs = 0;
+        }
         // In DirectInput's usual download order the parameter blocks can come
         // just before the effect report, so this can also show briefly for a
         // normal upload; the effect report then replaces it.
@@ -383,6 +396,7 @@ public sealed class FfbEngine
                 case FfbOp.Start:
                     e.Allocated = true;
                     e.Playing = true;
+                    e.AutoPlayed = false;
                     e.StartTimeMs = nowMs;
                     e.Iterations = Math.Max(1, (int)op.LoopCount);
                     Verbose($"ffb: start effect {op.EffectBlockIndex} ({e.Type})");
