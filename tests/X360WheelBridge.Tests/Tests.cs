@@ -856,6 +856,28 @@ Console.WriteLine("Virtual Xbox 360 controller mapping");
     Check("after letting go, holding again toggles again",
         !toggle.Update(BackStart, 3020) && toggle.Update(BackStart, 4020), "");
     Check("Back or Start alone never toggles", !new PadToggle(1000).Update(0x0010, 0) && !toggle.Update(0x0010, 9000), "");
+
+    // Pad.Buttons
+    ushort menuMask = PadMapper.ButtonMask(null, PadMode.MenuOnly, out var none1);
+    Check("MenuOnly default: A, B, Back, Start, D-pad", menuMask == (0x1000 | 0x2000 | 0x0020 | 0x0010 | 0x000F) && none1.Count == 0,
+        $"0x{menuMask:X4}");
+    Check("Full default: every button", PadMapper.ButtonMask(null, PadMode.Full, out _) == PadMapper.AllButtons, "");
+    var paddles = new WheelReport { Buttons = 0x0200 | 0x0100 | 0x4000 | 0x8000 | 0x1000 };   // RB, LB, X, Y, A
+    Check("MenuOnly default: paddles, X and Y stay off the pad (no double input)",
+        PadMapper.Map(paddles, PadMode.MenuOnly, true, false, menuMask).Buttons == 0x1000, "");
+    Check("MenuOnly default: D-pad passes",
+        PadMapper.Map(new WheelReport { Buttons = 0x0008 }, PadMode.MenuOnly, true, false, menuMask).Buttons == 0x0008, "");
+    ushort explicitFull = PadMapper.ButtonMask(new List<string> { "a", "RB" }, PadMode.Full, out _);
+    Check("explicit list in Full mode, names case-insensitive", explicitFull == (0x1000 | 0x0200), $"0x{explicitFull:X4}");
+    Check("explicit list masks Full too",
+        PadMapper.Map(paddles, PadMode.Full, true, false, explicitFull).Buttons == (0x1000 | 0x0200), "");
+    PadMapper.ButtonMask(new List<string> { "A", "Turbo" }, PadMode.MenuOnly, out var unknown);
+    Check("unknown names are reported", unknown.Count == 1 && unknown[0] == "Turbo", "");
+    Check("empty list: no buttons", PadMapper.ButtonMask(new List<string>(), PadMode.MenuOnly, out _) == 0, "");
+    var bs = new WheelReport { Buttons = 0x0030 };
+    Check("chord hiding still works with a mask",
+        PadMapper.Map(bs, PadMode.MenuOnly, true, true, menuMask).Buttons == 0, "");
+    Check("describe", PadMapper.DescribeMask(menuMask) == "A, B, Back, Start, DPad", PadMapper.DescribeMask(menuMask));
 }
 
 Console.WriteLine();

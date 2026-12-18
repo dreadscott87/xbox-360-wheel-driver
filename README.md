@@ -241,6 +241,7 @@ The settings that matter most:
 | `Ffb.RumbleImpactMaxMs` | `200` | Constant/ramp effects this short or shorter count as impacts (big motor). 0 = off. |
 | `Ffb.RumbleFloorPercent` | `40` | Any rumble is lifted to at least this level: 25% alone is not felt on the wheel, 50% is. |
 | `Pad.Mode` | `MenuOnly` | Virtual Xbox 360 controller: `Off`, `MenuOnly` (buttons and D-pad only), `Full` (plus steering on the left stick and pedals on the triggers). Needs ViGEmBus. |
+| `Pad.Buttons` | not set | Which buttons the virtual controller carries: any of `A`, `B`, `X`, `Y`, `LB`, `RB`, `Back`, `Start`, `Guide`, `LS`, `RS`, `DPad`. Not set: `MenuOnly` carries `["A","B","Back","Start","DPad"]`, `Full` carries all. |
 | `Pad.ForwardRumble` | `false` | Pass rumble a game sends to the virtual controller on to the wheel's rumble motors. |
 | `Pad.ToggleChord` / `Pad.ToggleHoldMs` | `true` / `1000` | Hold Back+Start this long to switch the virtual controller on or off. |
 | `Input.ButtonDebounceMs` | `20` | Presses pass at once; a release counts only after the contact stays open this long, so chattering contacts give one press, not a burst. 0 = off. |
@@ -338,8 +339,8 @@ carries on, and `info` shows whether ViGEmBus is present.
 
 | `Pad.Mode` | Buttons, D-pad, thumb clicks | Left stick X / LT / RT |
 | --- | --- | --- |
-| `MenuOnly` (default) | A/B/X/Y, LB/RB (paddles), Back, Start, Guide, D-pad, thumbs, 1:1 | neutral |
-| `Full` | as above | steering / brake / throttle |
+| `MenuOnly` (default) | `Pad.Buttons`, by default A, B, Back, Start and the D-pad | neutral |
+| `Full` | every button, unless `Pad.Buttons` is set | steering / brake / throttle |
 | `Off` | — no virtual controller — | |
 
 `MenuOnly` is the default because a game that reads both devices then gets
@@ -348,8 +349,16 @@ input from the pad. Use `Full` for games that only accept an XInput pad
 in-car.
 
 **Double input.** A game may see a wheel button on vJoy and the same button
-on the pad at once. Most sims bind each action to one device, so this is
-usually harmless. If a game reacts twice, or its default pad bindings get in
+on the pad at once. That is why `MenuOnly` leaves the paddles, X and Y off
+the pad by default. In AC EVO a right paddle bound to gear up on vJoy also
+pressed the pad's RB, which EVO's default layout uses for a camera change and
+for switching menu tabs. To choose for yourself, list the buttons:
+
+```json
+"Pad": { "Mode": "MenuOnly", "Buttons": ["A", "B", "Y", "Back", "Start", "DPad"] }
+```
+
+The run header's `Pad:` line shows which buttons the pad carries. If a game still reacts twice, or its default pad bindings get in
 the way while driving, hold **Back+Start for 1 s** to switch the virtual
 controller off. It stays connected but goes neutral. Hold them again to switch
 it back on. The state is printed, and the status line shows `pad on` or

@@ -38,6 +38,7 @@ public sealed class BridgeRunner : IDisposable
     private const double StationaryAfterMs = 60;
     private double _nextFfbMs;
     private long _frames;
+    private readonly ushort _padButtonMask;
     private readonly SilentWheelRecovery _recovery = new();
     private readonly ButtonDebouncer _buttons;
     private ushort _lastLoggedButtons;
@@ -57,6 +58,7 @@ public sealed class BridgeRunner : IDisposable
         _feeder = feeder;
         _pad = pad;
         _padToggle = new PadToggle(config.Pad.ToggleHoldMs);
+        _padButtonMask = PadMapper.ButtonMask(config.Pad.Buttons, config.Pad.Mode, out _);
         _forwardRumble = pad is not null && config.Pad.ForwardRumble && backend is RawBackend;
         if (_forwardRumble && backend is RawBackend forwardTo)
         {
@@ -241,7 +243,7 @@ public sealed class BridgeRunner : IDisposable
                 : "Virtual Xbox 360 controller OFF (neutral). Back+Start again to switch it back on.");
         }
 
-        SubmitPad(PadMapper.Map(report, _config.Pad.Mode, _padEnabled, _config.Pad.ToggleChord));
+        SubmitPad(PadMapper.Map(report, _config.Pad.Mode, _padEnabled, _config.Pad.ToggleChord, _padButtonMask));
     }
 
     private void SubmitPad(in PadReport padReport)

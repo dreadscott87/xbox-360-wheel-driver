@@ -297,6 +297,16 @@ public sealed class PadConfig
     public bool ToggleChord { get; set; } = true;
 
     public int ToggleHoldMs { get; set; } = 1000;
+
+    /// <summary>
+    /// Which wheel buttons the virtual controller carries: any of A, B, X, Y,
+    /// LB, RB, Back, Start, Guide, LS, RS, DPad. Not set (null): MenuOnly
+    /// carries A, B, Back, Start and the D-pad, so in-car buttons bound on
+    /// vJoy (the paddles on gears, say) do not also hit the game's gamepad
+    /// layout; Full carries everything. Set it to choose explicitly in
+    /// either mode.
+    /// </summary>
+    public List<string>? Buttons { get; set; }
 }
 
 /// <summary>Input handling that is not specific to one axis.</summary>

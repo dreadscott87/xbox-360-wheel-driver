@@ -374,6 +374,47 @@ step 4 and from each raw run. Between the
 deflection numbers and what you felt, that is enough to work out what the wheel
 responds to and to widen the search in the right direction.
 
+## Bisect: which command stops B, X and Y? (PROTOCOL.md 2.1.3)
+
+Close `run` and anything else that has the receiver open; only one program
+can hold it. For each step below:
+
+1. Power-cycle the wheel (hold Guide about 10 s, then press it).
+2. Check the baseline: `WheelBridge monitor --buttons`. Press B, X and Y.
+   You should get `+B -B`, `+X -X`, `+Y -Y`. Then Ctrl+C.
+3. Run the step's `send`.
+4. `WheelBridge monitor --buttons` again. Press A, B, X and Y three times
+   each, and leave the D-pad alone. Report which buttons appear, and any
+   `packet` lines or D-pad events you didn't cause.
+
+The steps:
+
+| Step | Command |
+| --- | --- |
+| reset alone | `WheelBridge send 00000B04` |
+| gain alone | `WheelBridge send 00000B7F` |
+| autocentre off alone | `WheelBridge send 00000B10` (afterwards `send 00000B20` turns it back on) |
+| zero-force effect: create, magnitude 0, envelope, start | `WheelBridge send 00010FC002010501FFFF0001 00010FC0080100 00010FC00301 00010FC00B080001` |
+| all of run's setup, in order | `WheelBridge send 00000B04 00000B7F 00000B10 00010FC002010501FFFF0001 00010FC0080100 00010FC00301 00010FC00B080001 --gap 50` |
+
+Notes:
+
+- `send` waits 300 ms after each packet (`--gap`) and prints the IN packets
+  in that time. That includes the ACKs (`00 00 00 9S` / `AS`).
+- The effect has the finite duration `FF`, so it ends by itself after a few
+  seconds.
+- Every program that opens the receiver (`send` and `monitor` too) sends the
+  presence inquiry and the LED first. `monitor` alone leaves every button
+  working, so those two are not the suspects.
+- The toggle bit (bit 7 of the effect report type) is handled per process.
+  A repeat within one `send` goes out flipped. A new process starts with it
+  clear. That only matters if a `send` starts with the very effect packet
+  the previous one ended with, which none of the lines above do. The
+  `00 00 0B` device controls are not on the effect channel and take no
+  toggle.
+- If none of the single steps reproduces it, the next suspect is the
+  constant stream itself: `WheelBridge ffbtest`, or `WheelBridge torque 0 5000`.
+
 ## Reverting
 
 ```powershell

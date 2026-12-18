@@ -180,6 +180,37 @@ on either of two triggers:
 
 The hint is printed again only after the wheel recovers or reconnects.
 
+### 2.1.3 B, X and Y stop reporting under `run`
+
+Seen on the project's hardware with `run` bridging AC EVO **[hw]**, from a
+`run --dump-in` capture of every raw IN and OUT packet:
+
+- **Symptom.** The wheel never reports B (`0x2000`), X (`0x4000`) or Y
+  (`0x8000`).
+  - No input report carries those bits, and no other packet appears when
+    they are pressed.
+  - A (`0x1000`, the same byte), LB/RB and the D-pad arrive normally.
+  - The bridge's button log matches the dump exactly, so nothing is lost in
+    the bridge. This is what the wheel sends.
+  - Also seen, unconfirmed: six D-pad-right (`0x0008`) presses the user may
+    not have made, during a session with B, X and Y pressed three times each.
+- **Contrast.** With `monitor --backend Raw`, every button reports, after a
+  wheel power cycle. `monitor` sends only the presence inquiry
+  `08 00 0F C0` and the LED `00 00 08 46`. Those two are therefore probably
+  not the cause **[unverified]**.
+- **What `run` sends on top** (once, from the dump):
+  1. `00 00 0B 04` reset
+  2. `00 00 0B 7F` gain
+  3. `00 00 0B 10` autocentre off
+  4. the create `00 01 0F C0 02 …`
+  5. the constant parameters `08 01 MM`
+  6. the envelope `03 01 …`
+  7. the start `0B 08 00 01`
+  8. then the `08 01 MM` constant stream at up to 125 Hz.
+- **Hypothesis [unverified].** One of these puts the wheel in a mode where
+  B/X/Y stop reporting until a power cycle. To be bisected one command at a
+  time with `send` and `monitor --buttons` (TESTING.md).
+
 ### 2.2.1 Reports are sent only on change
 
 Over the receiver, the wheel sends an input report only when a control changes.

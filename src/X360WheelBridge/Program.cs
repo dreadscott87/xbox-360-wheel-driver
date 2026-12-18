@@ -106,6 +106,8 @@ switch (command.ToLowerInvariant())
         return WriteDefaultConfig(configOption ?? AppConfig.DefaultPath);
 
     case "monitor":
+        if (HasFlag("buttons"))
+            return WithBackend(backend => Commands.ButtonEvents(backend, cancellation.Token));
         return WithBackend(backend => Commands.Monitor(backend, cancellation.Token, verboseFlag));
 
     case "discover":
@@ -250,7 +252,9 @@ int RunBridge()
             pad = ViGEmPad.TryCreate(out string padMessage);
             padStatus = pad is null
                 ? $"none - {padMessage} Carrying on without it."
-                : $"virtual Xbox 360 controller, {config.Pad.Mode}" +
+                : $"virtual Xbox 360 controller, {config.Pad.Mode}, " +
+                  PadMapper.DescribeMask(PadMapper.ButtonMask(config.Pad.Buttons, config.Pad.Mode, out var unknownButtons)) +
+                  (unknownButtons.Count > 0 ? $" (ignored unknown Pad.Buttons: {string.Join(", ", unknownButtons)})" : "") +
                   (config.Pad.ToggleChord ? $"; hold Back+Start {config.Pad.ToggleHoldMs} ms to toggle" : "") +
                   (config.Pad.ForwardRumble ? "; game rumble forwarded" : "");
         }
@@ -412,6 +416,8 @@ void PrintUsage()
           --backend <kind>   XInput, Raw or Auto - overrides the config file.
           --verbose          Log every force feedback packet the game sends;
                              monitor (raw): print every USB packet received.
+          --buttons          monitor (raw): print only button changes, from every
+                             input report, plus non-status packets.
           --dump-in <file>   run (raw): append every IN packet (raw, before any
                              parsing) and OUT packet to <file>, timestamped.
           --deep             discover: also try undocumented command bytes.

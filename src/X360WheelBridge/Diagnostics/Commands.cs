@@ -268,6 +268,82 @@ public static class Commands
         return 0;
     }
 
+    /// <summary>
+    /// <c>monitor --buttons</c> (raw backend): one line per button change,
+    /// taken from every input report as it arrives (not sampled), plus any
+    /// non-input packet other than the periodic <c>00 00 00 F0</c> status.
+    /// For bisecting which command makes buttons stop reporting: run a
+    /// <c>send</c>, then this.
+    /// </summary>
+    public static int ButtonEvents(IWheelBackend backend, CancellationToken token)
+    {
+        if (backend is not RawBackend raw)
+        {
+            Console.Error.WriteLine("monitor --buttons needs the raw backend (--backend Raw).");
+            return 1;
+        }
+
+        Console.WriteLine($"Button events from {raw.Description}. Ctrl+C to stop.");
+        Console.WriteLine("Each line: time, what changed (+pressed / -released), then everything held.");
+        Console.WriteLine();
+
+        var clock = Stopwatch.StartNew();
+        int last = -1;
+        long reports = 0;
+        raw.PacketTap = hex =>
+        {
+            byte[] d = Convert.FromHexString(hex);
+            if (d.Length >= 18 && d[1] == 0x01 && d[4] == 0x00)
+            {
+                reports++;
+                int buttons = d[6] | (d[7] << 8);
+                if (buttons == last)
+                    return;
+                string change = last < 0 ? "first report" : ButtonChange(last, buttons);
+                last = buttons;
+                Out.Line($"{clock.Elapsed.TotalMilliseconds,9:0} ms  {change,-24} held: {ButtonNames(buttons),-28} (0x{buttons:X4}, report {reports})");
+            }
+            else if (!hex.StartsWith("000000F0", StringComparison.Ordinal))
+            {
+                Out.Line($"{clock.Elapsed.TotalMilliseconds,9:0} ms  packet {hex}");
+            }
+        };
+
+        while (!token.IsCancellationRequested)
+            Thread.Sleep(50);
+
+        raw.PacketTap = null;
+        Out.Flush();
+        Console.WriteLine();
+        Console.WriteLine($"{reports} input reports.");
+        return 0;
+    }
+
+    private static readonly (int Bit, string Name)[] ShortButtonNames =
+    {
+        (0x1000, "A"), (0x2000, "B"), (0x4000, "X"), (0x8000, "Y"),
+        (0x0100, "LB"), (0x0200, "RB"), (0x0020, "Back"), (0x0010, "Start"), (0x0400, "Guide"),
+        (0x0040, "LS"), (0x0080, "RS"),
+        (0x0001, "Up"), (0x0002, "Down"), (0x0004, "Left"), (0x0008, "Right"), (0x0800, "bit0800"),
+    };
+
+    internal static string ButtonNames(int buttons)
+    {
+        var names = ShortButtonNames.Where(b => (buttons & b.Bit) != 0).Select(b => b.Name).ToList();
+        return names.Count == 0 ? "-" : string.Join(",", names);
+    }
+
+    internal static string ButtonChange(int before, int after)
+    {
+        var parts = new List<string>();
+        foreach (var (bit, name) in ShortButtonNames)
+        {
+            if ((after & bit) != 0 && (before & bit) == 0) parts.Add("+" + name);
+            if ((after & bit) == 0 && (before & bit) != 0) parts.Add("-" + name);
+        }
+        return string.Join(" ", parts);
+    }
+
     private static string DescribeButtons(in WheelReport report)
     {
         var names = new List<string>();
