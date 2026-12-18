@@ -266,6 +266,18 @@ wheel (−127…127, + = right).
     "automatic: off while the wheel damps"), drive straight hands-off.
     Report the lowest `WheelDamper` that stops the swing. Only then raise
     `OverallGain` for more corner force.
+- **spring centre sign and scale, before any more Hybrid.** Track once
+  pinned the rim at the left lock. With no game, run each of these, holding
+  the rim well to the other side of the target and letting go as it
+  starts, and send the "Spring verdict" lines:
+  - `WheelBridge spring 0.3 6000 0` (does the spring itself centre?)
+  - `WheelBridge spring 0.3 6000 0.5` (hold the rim left first)
+  - `WheelBridge spring 0.3 6000 -0.5` (hold the rim right first)
+
+  If a verdict says mirrored, set `"SpringCentreSign": -1` and repeat. If
+  it gives a `SpringCentreScale`, set that and repeat. Then try Track
+  again. A `SAFETY: spring runaway` line in `run` means the guard switched
+  the spring off for that session.
 - **hybrid Track** (the default `HybridStyle`; `WheelDamper` unset means
   1.0). Hands-off on a straight, throw-and-let-go, and corners, as below.
   Report whether straights feel nearly free and corners heavy, and give the

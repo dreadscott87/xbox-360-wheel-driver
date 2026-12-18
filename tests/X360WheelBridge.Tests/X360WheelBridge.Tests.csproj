@@ -29,6 +29,7 @@
     <Compile Include="../../src/X360WheelBridge/Ffb/TextureExtractor.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/CentringModel.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/HybridForce.cs" />
+    <Compile Include="../../src/X360WheelBridge/Diagnostics/BenchVerdicts.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/ForceMapper.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/AxisShaping.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/WheelProtocol.cs" />

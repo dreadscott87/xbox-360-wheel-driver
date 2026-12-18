@@ -138,8 +138,80 @@ public sealed class HybridForce
     /// </summary>
     public double Update(double tau, double theta, bool gameActive, double dt, double nowMs)
     {
-        if (_config.HybridStyle == HybridStyle.Track)
-            return UpdateTrack(tau, theta, gameActive, dt, nowMs);
+        if (SafetyTrip is not null)
+            return Fallback(tau);
+        double output = _config.HybridStyle == HybridStyle.Track
+            ? UpdateTrack(tau, theta, gameActive, dt, nowMs)
+            : UpdateFit(tau, theta, gameActive, dt, nowMs);
+        if (CheckRunaway(theta, tau, nowMs))
+            return Fallback(tau);
+        return output;
+    }
+
+    // ---- Runaway guard -------------------------------------------------------
+
+    private double _lockSinceMs = double.NaN;
+
+    /// <summary>
+    /// Set once the runaway guard has tripped: the spring is off and the
+    /// game's force goes through the constant effect (Direct) for the rest
+    /// of the session. <see cref="Reset"/> does not clear it.
+    /// </summary>
+    public string? SafetyTrip { get; private set; }
+
+    private double Fallback(double tau)
+    {
+        Spring = null;
+        _output = Math.Clamp(tau, -1, 1);
+        return _output;
+    }
+
+    /// <summary>
+    /// Trips when, near a lock (|theta| > 0.9), the spring by our model
+    /// pushes outward, or the rim sits at the lock for Ffb.SpringRunawayMs
+    /// while the game asks the other way. Hardware once drove the rim to
+    /// full left lock and held it there, under a spring that should have
+    /// pushed right: the wheel's spring or its centre byte did not do what
+    /// the model says (PROTOCOL.md 4.0.10).
+    /// </summary>
+    private bool CheckRunaway(double theta, double tau, double nowMs)
+    {
+        if (_config.SpringRunawayMs <= 0 || Spring is null)
+        {
+            _lockSinceMs = double.NaN;
+            return false;
+        }
+        if (Math.Abs(theta) <= 0.9)
+        {
+            _lockSinceMs = double.NaN;
+            return false;
+        }
+        double spring = SpringForce(Spring, theta, _config);
+        if (spring * theta > 0 && Math.Abs(spring) > 0.1 && tau * theta <= 0)
+        {
+            SafetyTrip = $"at steering {theta:+0.00;-0.00} the spring ({Spring}) pushes outward ({spring:+0.00;-0.00})";
+            return true;
+        }
+        if (tau * theta < 0 && Math.Abs(tau) > _config.HybridFadeBelow)
+        {
+            if (double.IsNaN(_lockSinceMs))
+                _lockSinceMs = nowMs;
+            else if (nowMs - _lockSinceMs >= _config.SpringRunawayMs)
+            {
+                SafetyTrip = $"the rim has sat at {theta:+0.00;-0.00} for {nowMs - _lockSinceMs:0} ms while the game asks " +
+                             $"{(tau > 0 ? "right" : "left")} ({tau:+0.00;-0.00}), spring {Spring}";
+                return true;
+            }
+        }
+        else
+        {
+            _lockSinceMs = double.NaN;
+        }
+        return false;
+    }
+
+    private double UpdateFit(double tau, double theta, bool gameActive, double dt, double nowMs)
+    {
         Remember(nowMs, theta);
         double lagged = ThetaAt(nowMs - _config.HybridFitLagMs);
         if (!_started)
@@ -201,7 +273,7 @@ public sealed class HybridForce
         // spring over its gain and stiffening at publish time. The extra
         // stiffness from the curve is meant to be felt, so it is not taken
         // back out of the residual.
-        double spring = SpringForce(Spring, theta);
+        double spring = SpringForce(Spring, theta, _config);
         double covered = _publishedScale > 0 ? spring / _publishedScale : 0;
         double residual = tau - covered;
         _residual = _config.HybridResidualFilterHz > 0
@@ -274,7 +346,7 @@ public sealed class HybridForce
         _offset = Math.Abs(theta - _centre);
 
         sbyte c = WheelProtocol.ToSigned(_ks);
-        ConditionBlock? want = c <= 0 ? null : SpringBlock(c, _centre, _config.HybridSpringSaturation);
+        ConditionBlock? want = c <= 0 ? null : SpringBlock(c, _centre, _config.HybridSpringSaturation, _config);
         if (want != Spring && nowMs - _lastPublishMs >= TrackPublishIntervalMs - 0.5)
         {
             Spring = want;   // any change of 1 count or more
@@ -284,7 +356,7 @@ public sealed class HybridForce
         // Optional fast detail through the constant: what the published
         // spring does not give at this position, high-passed by nothing but
         // the gain (default 0: no constant force at all).
-        double spring = SpringForce(Spring, theta);
+        double spring = SpringForce(Spring, theta, _config);
         double output = (tau - spring) * _config.HybridTrackResidualGain;
         if (_config.HybridLimitSum)
             output = Math.Clamp(output, -1 - spring, 1 - spring);
@@ -296,7 +368,7 @@ public sealed class HybridForce
     {
         double coefficient = Math.Min(KEff, 1.0);
         sbyte c = coefficient > 0 ? WheelProtocol.ToSigned(coefficient) : (sbyte)0;
-        ConditionBlock? want = c <= 0 ? null : SpringBlock(c, _theta0, _config.HybridSpringSaturation);
+        ConditionBlock? want = c <= 0 ? null : SpringBlock(c, _theta0, _config.HybridSpringSaturation, _config);
 
         if (want == Spring)
         {
@@ -322,11 +394,33 @@ public sealed class HybridForce
         _pendingSinceMs = double.NaN;
     }
 
-    /// <summary>The on-wheel spring block for coefficient byte <paramref name="c"/> centred at theta0.</summary>
-    public static ConditionBlock SpringBlock(sbyte c, double theta0, double saturation)
+    /// <summary>
+    /// Steering position (-1..1, + = right) to the spring's centre byte: the
+    /// single conversion everything uses (Track, Fit, the spring bench
+    /// command). round(centre x Ffb.SpringCentreSign x Ffb.SpringCentreScale
+    /// x 127), clamped to +-127. Sign +1 and scale 1 are the assumption that
+    /// centre 7F is full right lock; set them from the bench once measured.
+    /// </summary>
+    public static sbyte CentreToByte(double centre, FfbConfig? config = null)
+    {
+        double sign = config is null ? 1 : config.SpringCentreSign;
+        double scale = config is null ? 1 : config.SpringCentreScale;
+        return WheelProtocol.ToSigned(Math.Clamp(centre * sign * scale, -1, 1));
+    }
+
+    /// <summary>The inverse of <see cref="CentreToByte"/>: where the wheel's spring centre is, in steering units.</summary>
+    public static double ByteToCentre(sbyte b, FfbConfig? config = null)
+    {
+        double sign = config is null ? 1 : config.SpringCentreSign;
+        double scale = config is null ? 1 : config.SpringCentreScale;
+        return b / 127.0 / (sign * scale);
+    }
+
+    /// <summary>The on-wheel spring block for coefficient byte <paramref name="c"/> centred at <paramref name="centre"/>.</summary>
+    public static ConditionBlock SpringBlock(sbyte c, double centre, double saturation, FfbConfig? config = null)
     {
         sbyte sat = WheelProtocol.ToSigned(Math.Clamp(saturation, 0, 1));
-        return new ConditionBlock(WheelProtocol.ToSigned(theta0), c, c, sat, sat, 0);
+        return new ConditionBlock(CentreToByte(centre, config), c, c, sat, sat, 0);
     }
 
     /// <summary>
@@ -334,11 +428,11 @@ public sealed class HybridForce
     /// right), on the assumed DirectInput-like scale: -c (theta - centre),
     /// capped at the saturation.
     /// </summary>
-    public static double SpringForce(ConditionBlock? block, double theta)
+    public static double SpringForce(ConditionBlock? block, double theta, FfbConfig? config = null)
     {
         if (block is not { } b)
             return 0;
-        double offset = theta - b.Center / 127.0;
+        double offset = theta - ByteToCentre(b.Center, config);
         double coeff = (offset >= 0 ? b.RightCoeff : b.LeftCoeff) / 127.0;
         double sat = (offset >= 0 ? b.RightSat : b.LeftSat) / 127.0;
         return Math.Clamp(-coeff * offset, -sat, sat);

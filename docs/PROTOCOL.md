@@ -630,6 +630,18 @@ through the `ForceMapper` window. +MM turns the rim right **[hw]**.
   fight". So neither effect alone reaches the force remembered from the
   console. Keeping the wheel's own autocentre on while bridging
   (`Ffb.KeepWheelAutocentre`) was tried briefly, with no verdict yet.
+- **Hybrid Track drove the rim to full left lock [hw].** On the first
+  run (28627db, AC EVO), the rim went to the left lock on its own and
+  stayed there. The status showed steering −1.00, tau +1.00, ks 1.00,
+  c 0.00, spr 127. That is a block of centre 0 and coefficients `7F`,
+  under which the model says the rim is pushed right, and the game asked
+  for right too. So at least one of these is wrong: the centre byte's sign
+  or scale (it moves with the rim in Track, so a mirrored centre runs
+  away), the coefficient's sign, or the wheel keeping an older block at 50
+  updates a second **[unverified]**. Next: `WheelBridge spring 0.3 6000
+  0.5` and `-0.5`, which print a verdict. `Ffb.SpringCentreSign` /
+  `SpringCentreScale` take the measured result, and `Ffb.SpringRunawayMs`
+  guards the session meanwhile.
 - **The spring's linearity** is assumed from the condition block's
   DirectInput layout **[unverified]**. Hybrid mode's progressive spring
   does not rely on the wheel having a curve. It re-sends the coefficient as

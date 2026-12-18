@@ -151,16 +151,20 @@ switch (command.ToLowerInvariant())
     case "damper":
     case "spring":
     {
-        if (arguments.Count < 1 || !double.TryParse(arguments[0], System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out double coef))
+        bool isSpring = command.Equals("spring", StringComparison.OrdinalIgnoreCase);
+        static bool Num(string text, out double value) => double.TryParse(text, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out value);
+        double coef = 0.3;   // gentle by default, so a wrong sign is not violent
+        if (arguments.Count >= 1 && !Num(arguments[0], out coef))
         {
-            Console.Error.WriteLine($"Usage: WheelBridge {command.ToLowerInvariant()} <coefficient 0..1, or -127..127> [ms]");
+            Console.Error.WriteLine($"Usage: WheelBridge {command.ToLowerInvariant()} [coefficient 0..1, or -127..127; default 0.3] [ms]" +
+                                    (isSpring ? " [centre -1..1, steering units]" : ""));
             return 1;
         }
         int ms = arguments.Count > 1 && int.TryParse(arguments[1], out int t) ? t : 10_000;
-        byte type = command.Equals("spring", StringComparison.OrdinalIgnoreCase)
-            ? WheelProtocol.EffectTypeSpring : WheelProtocol.EffectTypeDamper;
-        return WithRawBackend(raw => FfbCommands.Condition(raw, type, coef, ms, cancellation.Token));
+        double? centre = isSpring && arguments.Count > 2 && Num(arguments[2], out double c) ? Math.Clamp(c, -1, 1) : null;
+        byte type = isSpring ? WheelProtocol.EffectTypeSpring : WheelProtocol.EffectTypeDamper;
+        return WithRawBackend(raw => FfbCommands.Condition(raw, type, coef, ms, cancellation.Token, centre, config.Ffb));
     }
 
     case "torque":
@@ -430,9 +434,12 @@ void PrintUsage()
                              the same force output 'run' uses.
           ffbdemo            Raw mode: slow sine torque through the full 'run' force
                              path (config window, keepalive) - no vJoy needed.
-          damper <c> [ms]    Raw mode: a damper played by the wheel itself, coefficient
-                             0..1 (or -127..127), default 10 s. For the bench.
-          spring <c> [ms]    The same with an on-wheel centring spring.
+          damper [c] [ms]    Raw mode: a damper played by the wheel itself, coefficient
+                             0..1 (or -127..127, default 0.3), default 10 s. For the bench.
+          spring [c] [ms] [centre]
+                             The same with an on-wheel spring centred at centre
+                             (-1..1 steering units, default 0), converted as Hybrid
+                             does. Ends with a verdict: OK, mirrored, or the scale.
 
         Options:
           --config <path>    Config file to use.

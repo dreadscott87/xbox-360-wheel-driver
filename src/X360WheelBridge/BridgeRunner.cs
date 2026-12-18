@@ -213,6 +213,13 @@ public sealed class BridgeRunner : IDisposable
                     {
                         _wheelEffects.SetHybridSpring(_engine.HybridSpring);
                         WatchTrackRate();
+                        if (!_safetyLogged && _engine.HybridSafetyTrip is { } trip)
+                        {
+                            _safetyLogged = true;
+                            Out.Line($"  SAFETY: spring runaway - {trip}. The on-wheel spring is off and the game's force " +
+                                     "goes through the constant effect (Direct) for the rest of this session. " +
+                                     "Check the spring's sign with: WheelBridge spring 0.3 6000 0.5");
+                        }
                     }
                     _backend.SetForce(torque);
 
@@ -498,6 +505,7 @@ public sealed class BridgeRunner : IDisposable
     }
 
     private long _rejectionsSeen;
+    private bool _safetyLogged;
 
     /// <summary>
     /// Track sends spring blocks at up to 50 Hz. If the wheel starts

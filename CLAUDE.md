@@ -77,7 +77,11 @@ sending only the filtered residual as constant force. `HybridStyle` Track (the d
 drops the fit: a linear spring of stiffness base + load × |force| whose
 centre is moved every tick (up to 50 Hz) so it gives the game's force at
 the rim, with no constant force; `Fit` keeps the fit (with progressive and
-load stiffening). Unset `WheelDamper` is 1.0 in Track; `Ffb.WheelFriction`
+load stiffening). On hardware Track pinned the rim at
+the left lock (PROTOCOL.md 4.0.10): the centre byte's sign/scale is now
+configurable (`SpringCentreSign`/`Scale`, one conversion,
+`HybridForce.CentreToByte`), `spring <c> <ms> <centre>` measures it, and
+`SpringRunawayMs` falls back to Direct on a runaway. Unset `WheelDamper` is 1.0 in Track; `Ffb.WheelFriction`
 (index 8) adds weight. Both are unverified on hardware; `Direct` stays the
 default. Periodic effects are still collapsed into the one torque on the host.
 

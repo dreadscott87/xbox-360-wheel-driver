@@ -1,4 +1,5 @@
 using X360WheelBridge;
+using X360WheelBridge.Diagnostics;
 using X360WheelBridge.Ffb;
 using X360WheelBridge.Native;
 using X360WheelBridge.VirtualPad;
@@ -1335,6 +1336,68 @@ Console.WriteLine("Hybrid Track: a linear spring re-centred to give the game's f
     double direct = DirectAndTrack(false), viaSpring = DirectAndTrack(true);
     Check("InvertForce: Direct gives -0.3 for a +0.3 constant", Math.Abs(direct + 0.3) < 0.01, $"{direct:0.000}");
     Check("InvertForce: the Track spring gives the same -0.3 at the rim", Math.Abs(viaSpring - direct) < 0.02, $"{viaSpring:0.000}");
+}
+
+Console.WriteLine();
+Console.WriteLine("Spring centre conversion and the runaway guard");
+{
+    var plainCfg = new FfbConfig();
+    Check("centre +0.5 -> byte 64 (sign +1, scale 1)", HybridForce.CentreToByte(0.5, plainCfg) == 64, $"{HybridForce.CentreToByte(0.5, plainCfg)}");
+    Check("centre -1 -> byte -127", HybridForce.CentreToByte(-1, plainCfg) == -127, "");
+    var mirrored = new FfbConfig { SpringCentreSign = -1 };
+    Check("SpringCentreSign -1: centre +0.5 -> byte -64", HybridForce.CentreToByte(0.5, mirrored) == -64, $"{HybridForce.CentreToByte(0.5, mirrored)}");
+    var scaled = new FfbConfig { SpringCentreScale = 0.5 };
+    Check("SpringCentreScale 0.5: centre +0.5 -> byte 32", HybridForce.CentreToByte(0.5, scaled) == 32, $"{HybridForce.CentreToByte(0.5, scaled)}");
+    var big = new FfbConfig { SpringCentreScale = 2 };
+    Check("scale 2: centre 0.8 clamps to byte 127", HybridForce.CentreToByte(0.8, big) == 127, "");
+    foreach (var cfgX in new[] { plainCfg, mirrored, scaled, new FfbConfig { SpringCentreSign = -1, SpringCentreScale = 0.7 } })
+        Near($"round trip, sign {cfgX.SpringCentreSign:+0;-0} scale {cfgX.SpringCentreScale}",
+            HybridForce.ByteToCentre(HybridForce.CentreToByte(0.3, cfgX), cfgX), 0.3, 0.012);
+    var blockM = HybridForce.SpringBlock(WheelProtocol.ToSigned(0.5), 0.4, 1.0, mirrored);
+    Check("the spring block uses the conversion (centre byte mirrored)", blockM.Center == -51, $"{blockM}");
+    Near("the force model reads it back: still pulls toward +0.4 in steering units",
+        HybridForce.SpringForce(blockM, 0.0, mirrored), 0.5 * 0.4, 0.01);
+    var trackM = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, SpringCentreSign = -1 });
+    for (int i = 0; i < 50; i++) trackM.Update(-0.3, 0.2, true, 0.01, i * 10);
+    Near("Track with a mirrored centre: the model still gives tau at the rim",
+        HybridForce.SpringForce(trackM.Spring, 0.2, new FfbConfig { SpringCentreSign = -1 }), -0.3, 0.02);
+
+    // Spring bench verdicts.
+    Check("verdict: toward the centre = OK", BenchVerdicts.SpringVerdict(-0.6, 0.02, 0, null).Contains("OK"), BenchVerdicts.SpringVerdict(-0.6, 0.02, 0, null));
+    Check("verdict: away from a centre of +0.5 = mirrored, try sign -1",
+        BenchVerdicts.SpringVerdict(0.0, -0.9, 0.5, null) is var v1 && v1.Contains("OPPOSITE") && v1.Contains("SpringCentreSign\": -1"), v1);
+    Check("verdict: settled at +0.25 for +0.5 = scale 2",
+        BenchVerdicts.SpringVerdict(-0.5, 0.25, 0.5, null) is var v2 && v2.Contains("settled") && v2.Contains("SpringCentreScale\": 2.00"), v2);
+    Check("verdict: barely moved = inconclusive", BenchVerdicts.SpringVerdict(0.3, 0.31, 0, null).Contains("inconclusive"), "");
+
+    // Runaway guard: the hardware case. Rim pinned at -1, the game asking right.
+    var guarded = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid });
+    double outp = 0;
+    int trippedAt = -1;
+    for (int i = 0; i < 100; i++)
+    {
+        outp = guarded.Update(+1.0, -1.0, true, 0.01, i * 10);
+        if (trippedAt < 0 && guarded.SafetyTrip is not null) trippedAt = i * 10;
+    }
+    Check("rim held at left lock while the game asks right: trips", guarded.SafetyTrip is not null, guarded.SafetyTrip ?? "");
+    Check("... after about 300 ms", trippedAt >= 290 && trippedAt <= 330, $"{trippedAt} ms");
+    Check("... the spring is off", guarded.Spring is null, "");
+    Near("... and the game's force goes through the constant (Direct)", outp, 1.0, 1e-9);
+    guarded.Reset();
+    guarded.Update(0.2, 0.0, true, 0.01, 2000);
+    Check("... for the rest of the session (Reset does not clear it)", guarded.SafetyTrip is not null && guarded.Spring is null, "");
+
+    // Ordinary driving never trips: weaving within +-0.6.
+    var normal = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid });
+    for (int i = 0; i < 1000; i++)
+    {
+        double th = 0.6 * Math.Sin(2 * Math.PI * 0.4 * i * 0.01);
+        normal.Update(-0.8 * th, th, true, 0.01, i * 10);
+    }
+    Check("ordinary driving (within +-0.6) never trips", normal.SafetyTrip is null, normal.SafetyTrip ?? "");
+    var off = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, SpringRunawayMs = 0 });
+    for (int i = 0; i < 100; i++) off.Update(+1.0, -1.0, true, 0.01, i * 10);
+    Check("SpringRunawayMs 0: the guard is off", off.SafetyTrip is null, "");
 }
 
 Console.WriteLine();

@@ -244,6 +244,24 @@ public sealed class FfbConfig
     /// </summary>
     public HybridStyle HybridStyle { get; set; } = HybridStyle.Track;
 
+    /// <summary>
+    /// Sign of the on-wheel spring's centre byte against the steering: +1
+    /// (centre 7F = full right lock, the assumption) or -1 (mirrored).
+    /// Measure with "WheelBridge spring 0.3 6000 0.5".
+    /// </summary>
+    public double SpringCentreSign { get; set; } = 1;
+
+    /// <summary>Scale of the centre byte: byte = centre x sign x this x 127. Measure with the spring bench command.</summary>
+    public double SpringCentreScale { get; set; } = 1;
+
+    /// <summary>
+    /// Hybrid safety: the rim sitting near a lock (|steering| > 0.9) this
+    /// long while the game asks the other way, or the spring pushing outward
+    /// there, switches the spring off and falls back to Direct for the
+    /// session ("SAFETY: spring runaway"). 0 = off.
+    /// </summary>
+    public double SpringRunawayMs { get; set; } = 300;
+
     /// <summary>Hybrid Track: stiffness with no game force, 0..1 (1 = 7F). Menus get this much weight.</summary>
     public double HybridTrackBase { get; set; } = 0.1;
 
@@ -617,6 +635,9 @@ public sealed class AppConfig
             Ffb.WheelDamper = Math.Clamp(wd, 0.0, 1.0);
         Ffb.WheelFriction = Math.Clamp(Ffb.WheelFriction, 0.0, 1.0);
         Ffb.HybridSpringGain = Math.Clamp(Ffb.HybridSpringGain, 0.0, 4.0);
+        Ffb.SpringCentreSign = Ffb.SpringCentreSign < 0 ? -1 : 1;
+        Ffb.SpringCentreScale = Math.Clamp(Ffb.SpringCentreScale, 0.1, 10.0);
+        Ffb.SpringRunawayMs = Math.Clamp(Ffb.SpringRunawayMs, 0.0, 5000.0);
         Ffb.HybridTrackBase = Math.Clamp(Ffb.HybridTrackBase, 0.0, 1.0);
         Ffb.HybridTrackLoadGain = Math.Clamp(Ffb.HybridTrackLoadGain, 0.0, 4.0);
         Ffb.HybridTrackResidualGain = Math.Clamp(Ffb.HybridTrackResidualGain, 0.0, 1.0);

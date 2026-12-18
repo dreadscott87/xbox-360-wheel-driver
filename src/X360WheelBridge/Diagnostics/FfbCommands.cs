@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using X360WheelBridge.Ffb;
 using X360WheelBridge.Wheel;
 
 namespace X360WheelBridge.Diagnostics;
@@ -211,19 +212,28 @@ public static class FfbCommands
     /// start, restarted every 2 s (duration FF), then stop, free and
     /// autocentre on.
     /// </summary>
-    public static int Condition(RawBackend raw, byte type, double coefficient, int ms, CancellationToken token)
+    public static int Condition(RawBackend raw, byte type, double coefficient, int ms, CancellationToken token,
+        double? centre = null, FfbConfig? ffb = null)
     {
         const byte index = EffectForceOutput.WheelDamperIndex;
         if (Math.Abs(coefficient) > 1.0)
             coefficient /= 127.0;
         var block = ConditionBlock.Symmetric(coefficient);
+        if (type == WheelProtocol.EffectTypeSpring && centre is { } c)
+        {
+            // The same conversion Track and Fit use, with Ffb.SpringCentreSign/Scale.
+            var b = HybridForce.SpringBlock(WheelProtocol.ToSigned(coefficient), c, 1.0, ffb);
+            block = b;
+            Console.WriteLine($"Centre {c:+0.00;-0.00} (steering units) -> centre byte {b.Center} " +
+                              $"(Ffb.SpringCentreSign {ffb?.SpringCentreSign ?? 1:+0;-0}, SpringCentreScale {ffb?.SpringCentreScale ?? 1:0.###}).");
+        }
         ms = Math.Clamp(ms, 500, 120_000);
         string name = type == WheelProtocol.EffectTypeSpring ? "spring" : type == WheelProtocol.EffectTypeDamper ? "damper"
             : type == WheelProtocol.EffectTypeInertia ? "inertia" : "friction";
 
         Console.WriteLine($"On-wheel {name}: {block}, for {ms} ms. The autocentre is off meanwhile.");
         Console.WriteLine(type == WheelProtocol.EffectTypeSpring
-            ? "Turn the rim off centre: it should pull back, harder with a bigger coefficient."
+            ? "Hold the rim well to the other side of the centre, then let go as it starts: it should pull to the centre."
             : "Flick or turn the rim: it should feel heavier the faster it moves, and stop when let go.");
         Console.WriteLine("AC adapter in. Ctrl+C stops it.");
 
@@ -233,6 +243,10 @@ public static class FfbCommands
             PrintSent(raw, p);
             Thread.Sleep(gapMs);
         }
+
+        // Where the rim is before the spring acts, for the verdict.
+        raw.TryRead(out var first);
+        double startSteering = first.SteeringNormalized, lastSteering = startSteering;
 
         using var log = new InPacketLog(raw);
         Send(WheelProtocol.DeviceControl(WheelProtocol.ControlReset), 50);
@@ -256,12 +270,16 @@ public static class FfbCommands
             if (clock.ElapsedMilliseconds >= nextTrace)
             {
                 raw.TryRead(out var r);
+                lastSteering = r.SteeringNormalized;
                 Console.WriteLine($"  {clock.ElapsedMilliseconds,6} ms  steering {r.SteeringNormalized:+0.000;-0.000}");
                 log.PrintPending();
                 nextTrace += 500;
             }
             Thread.Sleep(10);
         }
+
+        if (type == WheelProtocol.EffectTypeSpring && coefficient > 0)
+            Console.WriteLine(BenchVerdicts.SpringVerdict(startSteering, lastSteering, centre ?? 0, ffb));
 
         Console.WriteLine("Releasing: stop, free, autocentre on.");
         Send(WheelProtocol.Stop(index), 20);

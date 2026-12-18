@@ -716,6 +716,12 @@ public sealed class FfbEngine
         get { lock (_gate) return HybridActive ? _hybrid.Spring : null; }
     }
 
+    /// <summary>Why the Hybrid runaway guard switched the spring off, or null.</summary>
+    public string? HybridSafetyTrip
+    {
+        get { lock (_gate) return _hybrid.SafetyTrip; }
+    }
+
     /// <summary>Hybrid model state, for the status line.</summary>
     public HybridStatus Hybrid
     {
