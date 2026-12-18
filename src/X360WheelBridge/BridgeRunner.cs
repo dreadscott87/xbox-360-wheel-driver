@@ -489,9 +489,10 @@ public sealed class BridgeRunner : IDisposable
                       $"pkts {_engine.PacketCount}   ");
     }
 
-    /// <summary>k, centre, residual constant force and the spring byte sent: "k 3.9 c0 +0.02 res +0.10 spr 127".</summary>
+    /// <summary>k, centre, offset, effective coefficient, residual constant force and the spring byte sent: "k 3.9 c0 +0.02 d 0.10 keff 1.12 res +0.10 spr 127".</summary>
     internal static string HybridStatusText(in HybridStatus h) =>
-        $"k {h.K,4:0.0}{(h.FitAccepted ? " " : "*")}c0 {h.Theta0,5:+0.00;-0.00} res {h.Residual,5:+0.00;-0.00} " +
+        $"k {h.K,4:0.0}{(h.FitAccepted ? " " : "*")}c0 {h.Theta0,5:+0.00;-0.00} d {h.Offset,4:0.00} keff {h.KEff,4:0.00} " +
+        $"res {h.Residual,5:+0.00;-0.00} " +
         $"spr {h.SpringCoefficient,3}{(h.Fade < 0.999 ? $"~{h.Fade:0.0}" : "")} | ";
 
     private static string Meter(double value)

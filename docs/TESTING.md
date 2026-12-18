@@ -281,6 +281,12 @@ wheel (−127…127, + = right).
   - **If the wheel itself buzzes or oscillates** (fast, small, with no game
     loop involved), lower `HybridSpringGain` to 0.5, then 0.25. The wheel's
     spring may be stiffer than assumed.
+  - **Progressive spring** (`HybridProgressive` 1.5 by default). Turn the
+    rim slowly towards the lock in a slow corner and report whether it gets
+    harder smoothly or in steps, and whether you hear the steps. Compare
+    `HybridProgressive` 0, 1.5 and 3. Then compare a fast corner with a
+    slow one for `HybridLoadGain` (0 vs 0.5 vs 1). Read `d` and `keff` off
+    the status line: when `keff` is above 1.00 the spring is at its cap.
   - Run with `--dump-in hybrid.log` once and send it: it has every spring
     block sent (`04 07 …`).
   - Report whether the rumble texture is still there (`RumbleMode` Auto).

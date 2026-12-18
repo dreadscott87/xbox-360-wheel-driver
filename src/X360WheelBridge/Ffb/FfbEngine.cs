@@ -30,7 +30,8 @@ public enum RumbleMotor
 
 /// <summary>Hybrid mode's centring model: k, centre, residual constant force, spring byte sent, fade.</summary>
 public readonly record struct HybridStatus(
-    double K, double Theta0, double Residual, sbyte SpringCoefficient, double Fade, bool FitAccepted, string? Rejection);
+    double K, double Theta0, double Residual, sbyte SpringCoefficient, double Fade, bool FitAccepted, string? Rejection,
+    double KEff, double Offset);
 
 public readonly record struct FfbStatus(
     int ActiveEffects,
@@ -714,7 +715,8 @@ public sealed class FfbEngine
         {
             lock (_gate)
                 return new HybridStatus(_hybrid.K, _hybrid.Theta0, _hybrid.Residual, _hybrid.SpringCoefficient,
-                    _hybrid.Fade, _hybrid.Model.Accepted, _hybrid.Model.Rejection);
+                    _hybrid.Fade, _hybrid.Model.Accepted, _hybrid.Model.Rejection,
+                    _hybrid.KEff, _hybrid.Offset);
         }
     }
 

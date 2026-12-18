@@ -73,7 +73,9 @@ gentle re-init. XInput can only rumble.
 Even `WheelDamper` 1.0 did not stop EVO's loop on hardware, so
 `Ffb.Mode = Hybrid` (`Ffb/HybridForce.cs`, `Ffb/CentringModel.cs`) fits the
 game's centring law online and plays it as an on-wheel spring (index 7),
-sending only the filtered residual as constant force; `Ffb.WheelFriction`
+sending only the filtered residual as constant force. The spring stiffens
+with offset and load (`HybridProgressive`, `HybridLoadGain`) by re-sending
+its coefficient; `Ffb.WheelFriction`
 (index 8) adds weight. Both are unverified on hardware; `Direct` stays the
 default. Periodic effects are still collapsed into the one torque on the host.
 

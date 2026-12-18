@@ -231,6 +231,10 @@ The settings that matter most:
 | `Ffb.WheelFriction` | `0.2` | Raw mode: a friction effect played by the wheel itself, all session, for weight in the rim (0–1, 0 = off). |
 | `Ffb.Mode` | `Direct` | `Direct`: the game's whole force goes through the constant effect. `Hybrid` (raw mode): the game's centring is fitted online and played as a spring on the wheel, with no loop delay; only the rest (cornering load beyond the spring, kerbs, slides) goes through the constant effect. See "Hybrid force feedback" below. |
 | `Ffb.HybridSpringGain` | `1.0` | Hybrid: spring coefficient = fitted stiffness × this (capped at full). Lower it if the wheel feels stiffer than the game should be; raise it if centring feels weak. |
+| `Ffb.HybridProgressive` | `1.5` | Hybrid: progressive spring. The coefficient is multiplied by 1 + this × (d / `HybridProgressiveRef`)^`HybridProgressiveExp`, d = distance of the rim from the fitted centre, so the wheel gets harder to turn the further it is turned. With the defaults: ×1 at the centre, ×1.375 at a quarter lock, ×2.5 at half lock, ×7 at full lock. Still capped at full (7F). 0 = linear. |
+| `Ffb.HybridProgressiveExp` | `2.0` | Hybrid: shape of that curve: 1 grows evenly, 2 (square) stays soft near the centre and climbs steeply, 3 even more so. |
+| `Ffb.HybridProgressiveRef` | `0.5` | Hybrid: the offset (fraction of lock, 0.5 = half lock) at which the progressive term reaches `HybridProgressive`. |
+| `Ffb.HybridLoadGain` | `0.5` | Hybrid: stiffening with load. The coefficient is multiplied by 1 + this × the game's smoothed force level (0–1), so a fast, high-grip corner is stiffer than a slow one. 0 = off. |
 | `Ffb.HybridSpringSaturation` | `1.0` | Hybrid: largest force the spring may give (0–1). |
 | `Ffb.HybridResidualGain` | `0.5` | Hybrid: scale on what is left of the game's force after the spring. Higher means more corner force but more loop gain. |
 | `Ffb.HybridResidualFilterHz` | `4` | Hybrid: low-pass on that residual, Hz (0 = off), so it cannot carry the 5 Hz loop. Rumble texture still comes from the unfiltered game force. |
@@ -535,10 +539,18 @@ AC EVO), the stiff part of the game's force has to come off the loop:
   over (cornering load the spring does not cover, kerbs, slides) takes the
   old path, filtered and halved by default.
 - **The status line shows the model.** For example
-  `k  3.9 c0 +0.02 res +0.10 spr 127`: the fitted stiffness (an asterisk if
+  `k  3.9 c0 +0.02 d 0.10 keff 1.12 res +0.10 spr 127`: the fitted stiffness (an asterisk if
   the latest fit was rejected and the last good one is held), the centre,
+  the offset and effective coefficient,
   the constant force sent, and the spring coefficient (with `~0.4` while
   fading).
+- **The spring stiffens.** The wheel's spring is linear, so the bridge
+  re-sends its coefficient as the rim turns (`HybridProgressive`) and as the
+  game's force rises (`HybridLoadGain`). It is smoothed over about 80 ms and
+  still limited to 25 updates a second and changes of 2 counts. `d` and
+  `keff` on the status line are the offset from the centre and the wanted
+  coefficient before the cap at 1.0 (7F). When `keff` sits above 1 the
+  spring is at full and the curve has nothing left to give.
 - **Out of the car the spring fades.** That happens whenever the game's
   force is about zero.
 

@@ -24,6 +24,9 @@ namespace X360WheelBridge.Ffb;
 ///    k x Ffb.HybridSpringGain (capped at 7F), centre theta0. Published at
 ///    most 25 times a second and only on a change of 2 counts or more (or a
 ///    smaller one that has stood for 200 ms), to keep the radio quiet.
+///    The coefficient also stiffens with the offset from the centre
+///    (Ffb.HybridProgressive, Exp, Ref) and with the game's force level
+///    (Ffb.HybridLoadGain), smoothed over ~80 ms; still capped at 7F.
 /// 3. The spring fades out over 400 ms when the game's force is about zero
 ///    (in the pits, stationary, menus) or no effect plays, so the wheel is
 ///    not stiff out of the car.
@@ -49,6 +52,7 @@ public sealed class HybridForce
     private const double PublishIntervalMs = 40.0;   // 25 Hz
     private const double SmallChangeHoldMs = 200.0;
     private const int SignificantCounts = 2;
+    private const double MultiplierSmoothingHz = 2.0;   // time constant ~80 ms
 
     private readonly FfbConfig _config;
     private readonly CentringModel _model;
@@ -60,6 +64,7 @@ public sealed class HybridForce
     private bool _haveModel;
     private double _k, _theta0;
     private double _residual, _output;
+    private double _offset, _multiplier = 1, _publishedScale;
     private double _lastPublishMs = double.NegativeInfinity;
     private double _pendingSinceMs = double.NaN;
 
@@ -82,6 +87,33 @@ public sealed class HybridForce
     public double Residual => _output;
     public sbyte SpringCoefficient => Spring?.RightCoeff ?? 0;
 
+    /// <summary>
+    /// Effective spring coefficient wanted now, before the 7F cap:
+    /// k x HybridSpringGain x the smoothed progressive and load factors x fade.
+    /// </summary>
+    public double KEff => K * _config.HybridSpringGain * _multiplier * _fade;
+
+    /// <summary>Steering offset from the fitted centre, |theta - theta0|.</summary>
+    public double Offset => _offset;
+
+    /// <summary>
+    /// Stiffening with the offset d from the centre:
+    /// 1 + HybridProgressive x (d / HybridProgressiveRef) ^ HybridProgressiveExp.
+    /// The wheel's spring is linear, so the curve is made by re-sending its
+    /// coefficient as the rim turns.
+    /// </summary>
+    public static double ProgressiveFactor(double offset, FfbConfig config)
+    {
+        if (config.HybridProgressive <= 0)
+            return 1;
+        double x = Math.Abs(offset) / Math.Max(config.HybridProgressiveRef, 1e-3);
+        return 1 + config.HybridProgressive * Math.Pow(x, config.HybridProgressiveExp);
+    }
+
+    /// <summary>Stiffening with the game's smoothed force level (0..1): 1 + HybridLoadGain x load.</summary>
+    public static double LoadFactor(double load, FfbConfig config) =>
+        1 + config.HybridLoadGain * Math.Clamp(load, 0, 1);
+
     public void Reset()
     {
         _model.Reset();
@@ -89,6 +121,8 @@ public sealed class HybridForce
         _started = _haveModel = false;
         _fitTheta = _fitTau = _envelope = _fade = 0;
         _k = _theta0 = _residual = _output = 0;
+        _offset = _publishedScale = 0;
+        _multiplier = 1;
         Spring = null;
         _lastPublishMs = double.NegativeInfinity;
         _pendingSinceMs = double.NaN;
@@ -150,13 +184,21 @@ public sealed class HybridForce
         double step = dt * 1000.0 / FadeMs;
         _fade += Math.Clamp(fadeTarget - _fade, -step, step);
 
+        // Progressive and load stiffening, smoothed over ~80 ms so the
+        // coefficient glides instead of stepping.
+        _offset = Math.Abs(theta - Theta0);
+        double multiplier = ProgressiveFactor(_offset, _config) * LoadFactor(_envelope, _config);
+        _multiplier = FfbEngine.LowPass(_multiplier, multiplier, MultiplierSmoothingHz, dt);
+
         Publish(nowMs);
 
         // What the published spring is expected to produce, in the wheel's
-        // frame, and the share of the game's torque it stands for.
+        // frame, and the share of the game's torque it stands for: the
+        // spring over its gain and stiffening at publish time. The extra
+        // stiffness from the curve is meant to be felt, so it is not taken
+        // back out of the residual.
         double spring = SpringForce(Spring, theta);
-        double gain = _config.HybridSpringGain;
-        double covered = gain > 0 ? spring / gain : 0;
+        double covered = _publishedScale > 0 ? spring / _publishedScale : 0;
         double residual = tau - covered;
         _residual = _config.HybridResidualFilterHz > 0
             ? FfbEngine.LowPass(_residual, residual, _config.HybridResidualFilterHz, dt)
@@ -170,7 +212,7 @@ public sealed class HybridForce
 
     private void Publish(double nowMs)
     {
-        double coefficient = Math.Min(_k * _config.HybridSpringGain * _fade, 1.0);
+        double coefficient = Math.Min(KEff, 1.0);
         sbyte c = coefficient > 0 ? WheelProtocol.ToSigned(coefficient) : (sbyte)0;
         ConditionBlock? want = c <= 0 ? null : SpringBlock(c, _theta0, _config.HybridSpringSaturation);
 
@@ -193,6 +235,7 @@ public sealed class HybridForce
                 return;
         }
         Spring = want;
+        _publishedScale = _config.HybridSpringGain * _multiplier;
         _lastPublishMs = nowMs;
         _pendingSinceMs = double.NaN;
     }

@@ -1058,7 +1058,7 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
     Check("a centre beyond half lock is not accepted", !offCentre.Accepted && offCentre.Rejection == "centre out of range", offCentre.Rejection ?? "");
 
     // 2. The whole split, with the game answering a position 30 ms old.
-    var cfg = new FfbConfig { Mode = FfbMode.Hybrid, HybridFitLagMs = 30 };
+    var cfg = new FfbConfig { Mode = FfbMode.Hybrid, HybridFitLagMs = 30, HybridProgressive = 0, HybridLoadGain = 0 };
     var hy = new HybridForce(cfg);
     const double k = 0.8, c0 = 0.1;
     double sumAbsResidual = 0, sumAbsTau = 0;
@@ -1115,6 +1115,93 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
     }
     Check("k 4: spring at full 127", stiff.SpringCoefficient == 127, $"{stiff.SpringCoefficient}");
     Check("spring + constant never beyond full scale", worstSum <= 1.0 + 1e-9, $"{worstSum:0.000}");
+
+    // 5b. Progressive and load stiffening.
+    var prog = new FfbConfig();   // defaults: 1.5, exponent 2, reference 0.5, load 0.5
+    Near("progressive: 1 at the centre", HybridForce.ProgressiveFactor(0, prog), 1.0, 1e-12);
+    Near("progressive: 1 + 1.5 at the reference (half lock)", HybridForce.ProgressiveFactor(0.5, prog), 2.5, 1e-12);
+    Near("progressive: 1 + 1.5 x 0.25 at a quarter lock", HybridForce.ProgressiveFactor(0.25, prog), 1.375, 1e-12);
+    bool monotonic = true;
+    double prev = 0;
+    for (double d = 0; d <= 1.0001; d += 0.01)
+    {
+        double f = HybridForce.ProgressiveFactor(d, prog);
+        if (f < prev) monotonic = false;
+        prev = f;
+    }
+    Check("progressive: grows monotonically with the offset", monotonic, "");
+    Check("progressive: symmetric left and right",
+        HybridForce.ProgressiveFactor(-0.3, prog) == HybridForce.ProgressiveFactor(0.3, prog), "");
+    Near("progressive 0: a plain linear spring", HybridForce.ProgressiveFactor(0.8, new FfbConfig { HybridProgressive = 0 }), 1.0, 1e-12);
+    Near("load: 1 with no force", HybridForce.LoadFactor(0, prog), 1.0, 1e-12);
+    Near("load: 1.5 at full force (HybridLoadGain 0.5)", HybridForce.LoadFactor(1, prog), 1.5, 1e-12);
+    Near("load: clamped above full force", HybridForce.LoadFactor(3, prog), 1.5, 1e-12);
+
+    // The whole path: a held offset on a k 0.4 law, linear vs progressive.
+    double SettledCoefficient(FfbConfig c, double hold)
+    {
+        var h = new HybridForce(c);
+        for (int i = 0; i < 300; i++)
+        {
+            double t = i * 0.01;
+            h.Update(-0.4 * Steer(t - 0.03), Steer(t), true, 0.01, t * 1000);
+        }
+        // Hold the rim at an offset for a second: the fit is held, the curve acts.
+        for (int i = 300; i < 400; i++)
+        {
+            double t = i * 0.01;
+            h.Update(-0.4 * hold, hold, true, 0.01, t * 1000);
+        }
+        return h.SpringCoefficient;
+    }
+    var linear = new FfbConfig { Mode = FfbMode.Hybrid, HybridProgressive = 0, HybridLoadGain = 0 };
+    var curved = new FfbConfig { Mode = FfbMode.Hybrid, HybridLoadGain = 0 };
+    double cLin = SettledCoefficient(linear, 0.4), cNear = SettledCoefficient(curved, 0.05), cFar = SettledCoefficient(curved, 0.4);
+    Check("progressive spring: stiffer far from centre than near it", cFar > cNear + 10, $"near {cNear}, far {cFar}");
+    Check("progressive spring: stiffer than the linear one at 0.4", cFar > cLin + 10, $"linear {cLin}, progressive {cFar}");
+    var loaded = new FfbConfig { Mode = FfbMode.Hybrid, HybridProgressive = 0, HybridLoadGain = 2.0 };
+    Check("load stiffening: more force, stiffer spring", SettledCoefficient(loaded, 0.4) > cLin + 5, $"{SettledCoefficient(loaded, 0.4)} vs {cLin}");
+    var huge = new FfbConfig { Mode = FfbMode.Hybrid, HybridProgressive = 10, HybridLoadGain = 4, HybridSpringGain = 4 };
+    var hh = new HybridForce(huge);
+    double maxCoeff = 0;
+    for (int i = 0; i < 400; i++)
+    {
+        double t = i * 0.01;
+        hh.Update(Math.Clamp(-4 * Steer(t - 0.03), -1, 1), Steer(t) * 4, true, 0.01, t * 1000);
+        maxCoeff = Math.Max(maxCoeff, hh.SpringCoefficient);
+    }
+    Check("the cap holds: coefficient never above 127 even with keff far above 1",
+        maxCoeff == 127 && hh.KEff > 1.5, $"max {maxCoeff}, keff {hh.KEff:0.00}");
+
+    // Smoothing: a sudden offset does not step the coefficient in one tick.
+    var sm = new HybridForce(curved);
+    for (int i = 0; i < 300; i++) { double t = i * 0.01; sm.Update(-0.4 * Steer(t - 0.03), Steer(t), true, 0.01, t * 1000); }
+    double before = sm.KEff;
+    sm.Update(-0.4 * 0.6, 0.6, true, 0.01, 3000);
+    double oneTick = sm.KEff;
+    for (int i = 1; i < 30; i++) sm.Update(-0.4 * 0.6, 0.6, true, 0.01, 3000 + i * 10);
+    Check("keff glides: one tick moves it under a quarter of the way",
+        oneTick - before < 0.25 * (sm.KEff - before), $"before {before:0.000}, one tick {oneTick:0.000}, after 0.3 s {sm.KEff:0.000}");
+    // Rate: sweeping the rim fast changes the wanted coefficient every tick,
+    // but blocks still go out at 25 Hz at most, 2 counts or more apart.
+    var rate = new HybridForce(curved);
+    int publishes = 0, smallSteps = 0;
+    ConditionBlock? last = null;
+    for (int i = 0; i < 500; i++)
+    {
+        double t = i * 0.01;
+        double th = 0.5 * Math.Sin(2 * Math.PI * 1.5 * t);
+        rate.Update(-0.4 * th, th, true, 0.01, t * 1000);
+        if (i >= 300 && rate.Spring != last)
+        {
+            publishes++;
+            if (last is { } l && rate.Spring is { } n2 && Math.Abs(n2.RightCoeff - l.RightCoeff) < 2 && n2.Center == l.Center)
+                smallSteps++;
+        }
+        last = rate.Spring;
+    }
+    Check("spring blocks at 25 Hz or less while the rim sweeps", publishes > 5 && publishes <= 50, $"{publishes} in 2 s");
+    Check("and each a change of 2 counts or more (or a held small one)", smallSteps <= publishes / 4, $"{smallSteps} small of {publishes}");
 
     // 6. The spring and friction on the wheel: indexes 7 and 8.
     var sent = new List<byte[]>();

@@ -616,6 +616,18 @@ through the `ForceMapper` window. +MM turns the rim right **[hw]**.
 
 #### 4.0.10 Several effects at once
 
+- **Bench feel [hw].** `WheelBridge spring 1` (all coefficients and
+  saturations `7F`, autocentre off) felt "fairly firm" but passive: it
+  holds the rim towards the centre and adds nothing on its own.
+  `WheelBridge torque 127` (the constant at full) felt "not a massive
+  fight". So neither effect alone reaches the force remembered from the
+  console. Keeping the wheel's own autocentre on while bridging
+  (`Ffb.KeepWheelAutocentre`) was tried briefly, with no verdict yet.
+- **The spring's linearity** is assumed from the condition block's
+  DirectInput layout **[unverified]**. Hybrid mode's progressive spring
+  does not rely on the wheel having a curve. It re-sends the coefficient as
+  the offset changes, at most 25 times a second.
+
 - **Known.** More than one effect can be loaded and started: a constant at
   index 1 and a spring at 2 both answer a start, and a constant created at
   index 2 plays **[x360tw]**. x360wheel-ffb runs many game effects at once,

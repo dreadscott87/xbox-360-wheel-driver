@@ -224,6 +224,27 @@ public sealed class FfbConfig
     /// <summary>Hybrid: on-wheel spring coefficient = fitted k x this (capped at 7F). 0 = no spring.</summary>
     public double HybridSpringGain { get; set; } = 1.0;
 
+    /// <summary>
+    /// Hybrid: progressive spring. The coefficient is multiplied by
+    /// 1 + HybridProgressive x (d / HybridProgressiveRef) ^ HybridProgressiveExp,
+    /// d = |steering - fitted centre|, so the rim gets harder to turn the
+    /// further it is turned. 0 = a plain linear spring.
+    /// </summary>
+    public double HybridProgressive { get; set; } = 1.5;
+
+    /// <summary>Hybrid: exponent of the progressive curve (1 = linear growth, 2 = square).</summary>
+    public double HybridProgressiveExp { get; set; } = 2.0;
+
+    /// <summary>Hybrid: offset (0..1 of lock) at which the progressive term reaches HybridProgressive.</summary>
+    public double HybridProgressiveRef { get; set; } = 0.5;
+
+    /// <summary>
+    /// Hybrid: stiffening with load. The coefficient is multiplied by
+    /// 1 + HybridLoadGain x the game's smoothed force level (0..1), so a fast,
+    /// high-grip corner is stiffer than a slow one. 0 = off.
+    /// </summary>
+    public double HybridLoadGain { get; set; } = 0.5;
+
     /// <summary>Hybrid: largest force the on-wheel spring may produce, 0..1 (its saturation bytes).</summary>
     public double HybridSpringSaturation { get; set; } = 1.0;
 
@@ -560,6 +581,10 @@ public sealed class AppConfig
         Ffb.WheelDamper = Math.Clamp(Ffb.WheelDamper, 0.0, 1.0);
         Ffb.WheelFriction = Math.Clamp(Ffb.WheelFriction, 0.0, 1.0);
         Ffb.HybridSpringGain = Math.Clamp(Ffb.HybridSpringGain, 0.0, 4.0);
+        Ffb.HybridProgressive = Math.Clamp(Ffb.HybridProgressive, 0.0, 10.0);
+        Ffb.HybridProgressiveExp = Math.Clamp(Ffb.HybridProgressiveExp, 0.5, 5.0);
+        Ffb.HybridProgressiveRef = Math.Clamp(Ffb.HybridProgressiveRef, 0.05, 1.0);
+        Ffb.HybridLoadGain = Math.Clamp(Ffb.HybridLoadGain, 0.0, 4.0);
         Ffb.HybridSpringSaturation = Math.Clamp(Ffb.HybridSpringSaturation, 0.0, 1.0);
         Ffb.HybridResidualGain = Math.Clamp(Ffb.HybridResidualGain, 0.0, 2.0);
         Ffb.HybridResidualFilterHz = Ffb.HybridResidualFilterHz <= 0 ? 0 : Math.Clamp(Ffb.HybridResidualFilterHz, 0.5, 50.0);
