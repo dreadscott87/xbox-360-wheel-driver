@@ -186,7 +186,11 @@ if ($Raw) {
     Write-Host '  does not expose. The trade-off is that the receiver stops being an'
     Write-Host '  XInput device while WinUSB owns it.'
     Write-Host ''
-    Write-Host '  To switch over:' -ForegroundColor Gray
+    Write-Host '  Quickest, from an elevated PowerShell (in-box WinUSB, no Zadig):' -ForegroundColor Gray
+    Write-Host '    tools\bind-clone-receiver.ps1 -Driver WinUSB      (switch over)' -ForegroundColor Gray
+    Write-Host '    tools\bind-clone-receiver.ps1                     (switch back)' -ForegroundColor Gray
+    Write-Host ''
+    Write-Host '  Or by hand, to switch over:' -ForegroundColor Gray
     Write-Host '    1. Download Zadig (zadig.akeo.ie).' -ForegroundColor Gray
     Write-Host '    2. Options > List All Devices.' -ForegroundColor Gray
     Write-Host '    3. Select the Xbox 360 Wireless Receiver.' -ForegroundColor Gray

@@ -211,8 +211,17 @@ talking to the vJoy device and it is a binding or "Enable Effects" problem.
 
 That is the expected outcome, and the point at which raw mode earns its keep.
 
-1. Switch the receiver to WinUSB with [Zadig](https://zadig.akeo.ie)
-   (Options → List All Devices → the receiver → WinUSB → Replace Driver).
+1. Switch the receiver to WinUSB. From an elevated PowerShell in the repo:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\bind-clone-receiver.ps1 -Driver WinUSB -WhatIf
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\bind-clone-receiver.ps1 -Driver WinUSB
+   ```
+
+   That binds the in-box `winusb.inf` "WinUsb Device" entry and then opens the
+   receiver exactly the way raw mode does, so a green result means step 2 will
+   pass. Alternatively use [Zadig](https://zadig.akeo.ie) (Options → List All
+   Devices → the receiver → WinUSB → Replace Driver).
 2. `.\x360wheel.exe info` — it should now report WinUSB access as available.
 3. `.\x360wheel.exe monitor --backend Raw` — confirm input still works. If it
    does, the raw protocol decode is correct and the output side can be trusted
@@ -230,6 +239,11 @@ responds to and to widen the search in the right direction.
 
 ## Reverting
 
-Device Manager → the receiver → Update driver → Browse → Let me pick → Xbox 360
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\bind-clone-receiver.ps1
+```
+
+puts the receiver back on the Xbox 360 driver from WinUSB (or from no driver at
+all). By hand: Device Manager → the receiver → Update driver → Browse → Let me pick → Xbox 360
 Peripherals → Xbox 360 Wireless Receiver for Windows. Or uninstall the device
 with "delete the driver software" ticked and re-plug it.

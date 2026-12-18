@@ -248,10 +248,18 @@ The cost: only one function driver can own the device, so while WinUSB owns the
 receiver it is no longer an XInput device. Nothing else on the PC will see the
 wheel as a controller — including the bridge's XInput backend.
 
-To switch over, use [Zadig](https://zadig.akeo.ie): Options → List All Devices,
-select the Xbox 360 Wireless Receiver, choose **WinUSB**, Replace Driver.
+To switch over without extra software, from an elevated PowerShell:
 
-To switch back: Device Manager → the receiver → Update driver → Browse → Let me
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\bind-clone-receiver.ps1 -Driver WinUSB
+```
+
+It binds the in-box WinUSB driver (works for genuine and clone receivers) and
+checks the receiver opens the way raw mode needs. Or use
+[Zadig](https://zadig.akeo.ie): Options → List All Devices, select the Xbox 360
+Wireless Receiver, choose **WinUSB**, Replace Driver.
+
+To switch back, run the same script without `-Driver`, or: Device Manager → the receiver → Update driver → Browse → Let me
 pick → Xbox 360 Peripherals → Xbox 360 Wireless Receiver for Windows.
 
 `tools\wheel-setup.ps1 -Raw` prints this too, and reports which driver is
