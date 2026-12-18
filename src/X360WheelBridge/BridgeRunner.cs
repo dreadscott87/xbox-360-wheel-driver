@@ -135,6 +135,11 @@ public sealed class BridgeRunner : IDisposable
             _frames++;
             if (_config.ShowStatusLine && _frames % 25 == 0)
                 DrawStatus();
+            if (_frames % 250 == 0 && _backend is RawBackend stallCheck && stallCheck.TakeInputStallHint() is { } hint)
+            {
+                Console.WriteLine();
+                Console.WriteLine(hint);
+            }
 
             nextTickMs += tickMs;
             double sleepMs = nextTickMs - _clock.Elapsed.TotalMilliseconds;

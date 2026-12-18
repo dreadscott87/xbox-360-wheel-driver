@@ -433,5 +433,62 @@ Console.WriteLine("Config location");
 }
 
 Console.WriteLine();
+Console.WriteLine("Connected-but-silent hint");
+{
+    // Healthy link: F8 every 2 s, input reports now and then.
+    var ok = new InputStallDetector(0);
+    string? hint = null;
+    for (double t = 0; t <= 120_000; t += 2000)
+    {
+        ok.OnF8(t);
+        if (t % 20_000 == 0) ok.OnInputReport(t + 1);
+        hint ??= ok.TakeHint(t + 2);
+    }
+    Check("healthy link with F8 every 2 s: no hint", hint is null, hint ?? "");
+
+    // Healthy but untouched after an earlier report: idle is not a stall.
+    var idle = new InputStallDetector(0);
+    idle.OnInputReport(500);
+    hint = null;
+    for (double t = 1000; t <= 300_000; t += 2000) { idle.OnF8(t); hint ??= idle.TakeHint(t); }
+    Check("idle wheel after a report: no hint", hint is null, hint ?? "");
+
+    // Connected, never a report, for over a minute.
+    var never = new InputStallDetector(0);
+    for (double t = 0; t <= 58_000; t += 2000) never.OnF8(t);
+    Check("no hint before 60 s", never.TakeHint(59_000) is null, "");
+    never.OnF8(60_000);
+    Check("hint after 60 s with no report", never.TakeHint(60_500) is not null, "");
+    never.OnF8(62_000);
+    Check("only once per occurrence", never.TakeHint(62_500) is null, "");
+
+    // Stuck: reports stopped, presses now produce F8 bursts.
+    var stuck = new InputStallDetector(0);
+    stuck.OnInputReport(1000);
+    for (double t = 2000; t <= 20_000; t += 2000) stuck.OnF8(t);
+    Check("regular F8 alone: no hint", stuck.TakeHint(20_100) is null, "");
+    stuck.OnF8(20_300); stuck.OnF8(20_600); stuck.OnF8(21_000);
+    hint = stuck.TakeHint(21_100);
+    Check("F8 burst with no input for 10 s: hint", hint is not null && hint.Contains("F8"), hint ?? "");
+    stuck.OnInputReport(35_000);
+    stuck.OnF8(41_000); stuck.OnF8(41_200); stuck.OnF8(41_400); stuck.OnF8(41_600);
+    Check("F8 burst within 10 s of a report: no hint", stuck.TakeHint(41_700) is null, "");
+
+    // Pad switched off: nothing to warn about.
+    var off = new InputStallDetector(0);
+    off.OnDisconnect(100);
+    for (double t = 0; t <= 90_000; t += 2000) off.OnStatusPacket(t);
+    Check("pad reported gone: no hint", off.TakeHint(90_000) is null, "");
+    off.OnConnect(91_000);
+    for (double t = 91_000; t <= 152_000; t += 2000) off.OnF8(t);
+    Check("reconnected and silent for 60 s: hint", off.TakeHint(152_000) is not null, "");
+
+    // Link dead (no packets at all): no hint.
+    var dead = new InputStallDetector(0);
+    dead.OnF8(0);
+    Check("no packets for a while: no hint", dead.TakeHint(70_000) is null, "");
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

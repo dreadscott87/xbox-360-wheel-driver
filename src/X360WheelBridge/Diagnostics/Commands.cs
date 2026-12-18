@@ -203,10 +203,18 @@ public static class Commands
 
         uint lastSequence = 0;
         var sinceChange = Stopwatch.StartNew();
+        var sinceStallCheck = Stopwatch.StartNew();
         const int blank = 100;
 
         while (!token.IsCancellationRequested)
         {
+            if (raw is not null && sinceStallCheck.ElapsedMilliseconds >= 1000)
+            {
+                sinceStallCheck.Restart();
+                if (raw.TakeInputStallHint() is { } hint)
+                    Console.WriteLine($"\r{"",-blank}\r{DateTime.Now:HH:mm:ss.fff} {hint}");
+            }
+
             if (raw is not null && !verbose)
             {
                 foreach (string hex in raw.DrainOtherPackets())

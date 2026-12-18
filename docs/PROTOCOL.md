@@ -119,7 +119,7 @@ On the project's receiver and wheel, besides input reports **[hw]**:
 | Packet (first bytes) | When | Meaning |
 | --- | --- | --- |
 | `08 80` | on connect, and in answer to the presence inquiry | pad present (section 2.1) **[xpad]** |
-| `00 F8 01 00 …`, `00 F8 02 00 …` | each time the device is opened | unknown; [x360tw] sees them when input happens but is not reported |
+| `00 F8 01 00 …`, `00 F8 02 00 …` | each time the device is opened, and alternating 01/02 about every 2 s on a healthy link **[hw]** | unknown; [x360tw] sees them when input happens but is not reported; see 2.1.2 |
 | `00 05 00 F0 00 12 3F FF …` | periodically, and after LED changes | register 10 reply **[x360tw]** |
 | `00 05 00 80 F1 10 7F 28 7F 0C 12 01 00 16 …` | periodically | device state report: byte 4 is register 8 (section 4.0.6) **[x360tw]** |
 | `00 00 00 F0 00 …` | about every 2 s | unknown keep-alive **[x360tw]**; byte 1 = `0x00`, so no controller data |
@@ -128,6 +128,36 @@ On the project's receiver and wheel, besides input reports **[hw]**:
 None of these has byte 1 = `0x01`, so none is decoded as input.
 `WheelBridge monitor --backend Raw` prints each distinct one the first time it
 appears, with a timestamp.
+
+### 2.1.2 Connected but silent
+
+A wheel state seen on the project's hardware **[hw]**:
+
+- **Symptom.** The wheel is connected: presence and status packets keep
+  arriving and nothing reports it gone. But it sends **no input reports**.
+  Pressing buttons is followed by `00 F8 01` / `00 F8 02` packets instead of
+  reports. F8 alone proves nothing, because it also alternates about every 2 s
+  on a healthy link.
+- **What cleared it.** Only a wheel power cycle: hold Guide about 10 s until
+  it switches off, then press it to turn it back on. Reopening the device did
+  not help.
+- **Trigger.** Unknown **[unverified]**. Suspects: the device being opened and
+  closed repeatedly by short-lived processes (a burst of quick CLI runs), or a
+  packet from a deep `discover` run.
+- **Side effect.** This state produced early reports of "dead" buttons (Y)
+  that work fine after a power cycle. Captures that ended early added to that.
+
+`run` and `monitor` (raw backend) print a one-time hint when they see this,
+via `Wheel/InputStallDetector.cs`. The detector is conservative and only gives
+the hint while the link is alive and the pad is not reported gone. It fires
+on either of two triggers:
+
+1. No input report at all for 60 s after start or reconnect. This can also be
+   an untouched wheel, and the hint says so.
+2. No input report for 10 s while F8 packets come faster than their 2 s rhythm
+   (three or more gaps under 1 s within 10 s).
+
+The hint is printed again only after the wheel recovers or reconnects.
 
 ### 2.2.1 Reports are sent only on change
 

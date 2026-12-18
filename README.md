@@ -362,6 +362,11 @@ the vJoy device; packets but no movement means the output side is the problem.
 `run` header. The force line must say "wheel force feedback motor"; XInput can
 only rumble. Then try `WheelBridge torque 32 3000`.
 
+**The wheel is connected but sends no input.** Hold the Guide button about
+10 s to switch the wheel off, then press it to turn it back on. The wheel can
+get stuck sending status packets but no input. `run` and `monitor` print a
+hint when they see this.
+
 **Small forces do nothing.** Raise `Ffb.MinForcePercent` to 10–20. The motor
 needs a minimum drive to move at all.
 

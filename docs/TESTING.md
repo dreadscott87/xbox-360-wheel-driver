@@ -7,6 +7,12 @@ reporting back before moving on.
 Have ready: the receiver, the wheel, **the wheel's AC adapter**, and somewhere
 the wheel can turn freely without being held.
 
+**If the wheel is connected but nothing reacts** (no input in `monitor`,
+buttons "dead"): hold Guide about 10 s until the wheel switches off, then
+press it to turn it back on. A wheel can get stuck sending status packets but
+no input (PROTOCOL.md 2.1.2); `run` and `monitor` print this hint when they
+detect it.
+
 **Status (December 2026):** steps 0–2 and the raw-mode steps 1–6 below have
 been run on hardware. The force feedback motor answers the effect-upload
 protocol (`ffbtest` drove the rim both ways), not the rumble bytes. What is

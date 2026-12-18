@@ -345,14 +345,25 @@ public sealed class RawBackend : IWheelBackend
     /// present", byte 1 == 0x01 marks a pad data packet whose gamepad report
     /// starts at byte 4 (type 0x00, then its length).
     /// </summary>
+    private readonly Stopwatch _stallClock = Stopwatch.StartNew();
+    private readonly InputStallDetector _stall = new(0);
+
+    /// <summary>
+    /// The "connected but not sending input" hint, once per occurrence, or
+    /// null. See <see cref="InputStallDetector"/>. Poll it about once a second.
+    /// </summary>
+    public string? TakeInputStallHint() => _stall.TakeHint(_stallClock.Elapsed.TotalMilliseconds);
+
     private void ProcessPacket(ReadOnlySpan<byte> d)
     {
+        double stallNow = _stallClock.Elapsed.TotalMilliseconds;
         if ((d[0] & 0x08) != 0)
         {
             if ((d[1] & 0x80) != 0)
             {
                 // Connected (or reconnected). No report yet: _hasReport stays
                 // false until the wheel sends one, since it may have moved.
+                _stall.OnConnect(stallNow);
                 MarkPresent();
             }
             else
@@ -361,6 +372,7 @@ public sealed class RawBackend : IWheelBackend
                 // and a reconnected wheel may be anywhere.
                 _presence = Presence.Absent;
                 _hasReport = false;
+                _stall.OnDisconnect(stallNow);
                 _effect?.Invalidate();   // the wheel forgets its effects when it drops
                 _rumbleSmall = _rumbleBig = 0;   // ...and its rumble
             }
@@ -381,6 +393,10 @@ public sealed class RawBackend : IWheelBackend
             if (d.Length >= 5 && d[0] == 0 && d[1] == 0 && d[2] == 0 && (d[3] >> 4) == 0x9
                 && ((d[3] & 0x0F) == 0x4 || (d[3] & 0x0F) == 0x5))
                 _effect?.OnRejected();
+            if (d.Length >= 2 && d[0] == 0x00 && d[1] == 0xF8)
+                _stall.OnF8(stallNow);
+            else if ((d[0] & 0x08) == 0 || (d[1] & 0x80) != 0)
+                _stall.OnStatusPacket(stallNow);   // not a "pad gone" presence packet
             NoteOther(d);
             return;
         }
@@ -403,6 +419,7 @@ public sealed class RawBackend : IWheelBackend
         }
         Interlocked.Exchange(ref _lastReportTicks, System.Diagnostics.Stopwatch.GetTimestamp());
         _hasReport = true;
+        _stall.OnInputReport(stallNow);
         MarkPresent();
     }
 

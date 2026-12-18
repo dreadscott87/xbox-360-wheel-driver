@@ -17,8 +17,9 @@ Works end to end on the hardware (Windows PC "cortana", receiver on WinUSB,
 vJoy 2.2): `run` with Assetto Corsa EVO drives the steering motor from the
 game's constant force and damper. vJoy 2.2 quirks are handled in `FfbEngine`
 (the FFB_EFF_REPORT layout, 16-bit direction, `S16()` sign extension). Buttons
-map correctly; Y is faulty on that unit and X bounces, hence
-`Input.ButtonDebounceMs`. Still being verified: the force sign in games
+all map correctly (an earlier "dead Y" was the connected-but-silent state,
+PROTOCOL.md 2.1.2, which only a Guide-hold power cycle clears; `run`/`monitor`
+hint at it via `InputStallDetector`). X bounces, hence `Input.ButtonDebounceMs`. Still being verified: the force sign in games
 (`InvertForce` false so far) and rumble texture. Follow `docs/TESTING.md`.
 
 Config: `%APPDATA%\WheelBridge\config.json`, falling back to `config.json`
