@@ -626,6 +626,35 @@ public sealed class RawBackend : IWheelBackend
         return command;
     }
 
+    /// <summary>
+    /// A gentle attempt to wake a wheel that the receiver reports present but
+    /// that sends no input: the presence inquiry, the player LED, autocentre
+    /// on and rumble off - all packets the bridge already sends on every start
+    /// or exit, none from the reset / power-off families. The effect is set up
+    /// again from scratch once reports flow. Returns what was sent, for the log.
+    /// </summary>
+    public string GentleReinit()
+    {
+        var sent = new List<string>();
+        void Step(string name, Action send)
+        {
+            try { send(); sent.Add(name); } catch { /* best effort */ }
+            Thread.Sleep(20);
+        }
+
+        Step("presence inquiry", RequestPresence);
+        Step("LED", SetLed);
+        if (_effect is not null)
+            Step("autocentre on", () => SendRawPacket(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn)));
+        Step("rumble off", () => SendRawPacket(WheelProtocol.RumbleOff()));
+        _rumbleSmall = _rumbleBig = 0;
+        _effect?.Invalidate();
+        return string.Join(", ", sent);
+    }
+
+    /// <summary>Stops the 60 s stall hint repeating one already given elsewhere.</summary>
+    public void SuppressInputStallHint() => _stall.MarkWarned();
+
     public void StopForce()
     {
         _throttle.Invalidate();
@@ -637,9 +666,18 @@ public sealed class RawBackend : IWheelBackend
 
     public void Dispose()
     {
-        try { StopForce(); } catch { /* the device may already be gone */ }
-        // Stop and free the effect and give the wheel its autocentre back.
-        try { _effect?.Shutdown(); } catch { }
+        // Effect mode: one spaced sequence that zeroes, stops and frees the
+        // effect, gives the wheel its autocentre back and stops the rumble
+        // (EffectForceOutput.Shutdown). StopForce would only add a duplicate
+        // zero and rumble-off in front of it.
+        if (_effect is not null)
+        {
+            try { _effect.Shutdown(); } catch { }
+        }
+        else
+        {
+            try { StopForce(); } catch { /* the device may already be gone */ }
+        }
 
         _running = false;
         try { WinUsb.AbortPipe(_interface, _inPipe); } catch { }

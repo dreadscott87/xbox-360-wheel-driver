@@ -71,6 +71,13 @@ public sealed class FfbEngine
     private double _lastRumbleBig;
     private readonly TextureExtractor _texture;
 
+    // Bridge-side stabilisation (Ffb.BridgeDamping, Ffb.MaxSlewPerSecond).
+    private double _dampVelocity;
+    private double _lastComputeMs = double.NaN;
+
+    /// <summary>Low-pass corner on the velocity the bridge damper uses.</summary>
+    internal const double BridgeDampingFilterHz = 12.0;
+
     // Open-loop parameter reports (constant, ramp, periodic) per second: how
     // often the game actually refreshes the forces texture is taken from.
     private long _paramReports;
@@ -219,7 +226,12 @@ public sealed class FfbEngine
         e.DirY = 0;
         // The game is still updating it, so as far as it knows the effect is
         // playing - after a bridge restart no Start may ever come again.
-        if (!e.Playing)
+        // Not for conditions: games stream constant forces, but send a
+        // condition's parameters once, whether or not they ever start it
+        // (AC EVO creates a damper it never starts), and spring is only a
+        // guess at the type. A wrongly started spring the game never asked
+        // for is worse than a missing one.
+        if (!e.Playing && !e.IsCondition)
         {
             e.Playing = true;
             e.AutoPlayed = true;
@@ -476,6 +488,8 @@ public sealed class FfbEngine
             _lastActiveCount = 0;
             _lastRumbleSmall = _lastRumbleBig = 0;
             _texture.Reset();
+            _dampVelocity = 0;
+            _lastComputeMs = double.NaN;
         }
     }
 
@@ -517,6 +531,7 @@ public sealed class FfbEngine
         int active = 0;
         double rumbleSmall = 0, rumbleBig = 0;
         double openLoop = 0;   // game force from non-condition effects, for texture
+        double closedLoop = 0; // condition effects, computed from the wheel's motion
 
         lock (_gate)
         {
@@ -526,8 +541,18 @@ public sealed class FfbEngine
                 _lastTorque = 0;
                 _lastRumbleSmall = _lastRumbleBig = 0;
                 _texture.Reset();
+                _dampVelocity = 0;
+                _lastComputeMs = double.NaN;
                 return 0;
             }
+
+            // Seconds since the last tick, for the damper filter and the slew
+            // limit. The first tick, or one after a long gap (wheel away),
+            // gets one nominal tick so neither jumps.
+            double dt = double.IsNaN(_lastComputeMs) || nowMs <= _lastComputeMs || nowMs - _lastComputeMs > 100
+                ? 0.01
+                : (nowMs - _lastComputeMs) / 1000.0;
+            _lastComputeMs = nowMs;
 
             if (double.IsNaN(_paramWindowStartMs) || nowMs < _paramWindowStartMs)
             {
@@ -582,20 +607,37 @@ public sealed class FfbEngine
                     continue;
                 }
 
-                total += force * e.Gain * TypeGain(e.Type);
+                // Conditions (spring, damper, inertia, friction) are worked
+                // out here from the wheel's own motion, so they are already
+                // in the wheel's frame (+ = rim right = + position) and must
+                // not be flipped by InvertForce: flipped, a centring spring
+                // pushes to the lock and a damper feeds motion. InvertForce
+                // is for a game whose open-loop force sign is the other way.
+                if (e.IsCondition)
+                    closedLoop += force * e.Gain * TypeGain(e.Type);
+                else
+                    total += force * e.Gain * TypeGain(e.Type);
                 active++;
             }
 
-            total *= _deviceGain * _config.OverallGain;
             if (_config.InvertForce)
                 total = -total;
+            total = (total + closedLoop) * _deviceGain * _config.OverallGain;
 
             // A synthetic centring spring keeps the wheel from feeling dead in
             // menus and in games that never upload a spring of their own.
             if (active == 0 && _config.IdleSpringGain > 0)
                 total = -wheel.Position * _config.IdleSpringGain;
 
+            // The bridge's own damper, on top of the game's force. Not scaled
+            // by the game's gains (it is the wheel's friction, not an
+            // effect) and kept out of the rumble texture, which reads only
+            // openLoop.
+            _dampVelocity = LowPass(_dampVelocity, wheel.Velocity, BridgeDampingFilterHz, dt);
+            total += BridgeDamperTorque(_dampVelocity, _config.BridgeDamping);
+
             total = Math.Clamp(total, -1.0, 1.0);
+            total = SlewLimit(_lastTorque, total, _config.MaxSlewPerSecond, dt);
 
             _lastActiveCount = active;
             _lastTorque = total;
@@ -612,6 +654,32 @@ public sealed class FfbEngine
         }
 
         return total;
+    }
+
+    /// <summary>
+    /// The bridge damper: a torque opposing the steering velocity (position
+    /// units per second), -damping x velocity, capped at full scale.
+    /// </summary>
+    internal static double BridgeDamperTorque(double velocity, double damping)
+        => damping <= 0 ? 0.0 : Math.Clamp(-damping * velocity, -1.0, 1.0);
+
+    /// <summary>
+    /// Moves from <paramref name="previous"/> toward <paramref name="target"/>
+    /// by at most maxPerSecond x dt. maxPerSecond 0 or less: no limit.
+    /// </summary>
+    internal static double SlewLimit(double previous, double target, double maxPerSecond, double dtSeconds)
+    {
+        if (maxPerSecond <= 0)
+            return target;
+        double step = maxPerSecond * Math.Max(dtSeconds, 0.0);
+        return previous + Math.Clamp(target - previous, -step, step);
+    }
+
+    /// <summary>One-pole low-pass with its corner at <paramref name="cornerHz"/>.</summary>
+    internal static double LowPass(double previous, double input, double cornerHz, double dtSeconds)
+    {
+        double alpha = 1.0 - Math.Exp(-2.0 * Math.PI * cornerHz * Math.Max(dtSeconds, 0.0));
+        return previous + (input - previous) * alpha;
     }
 
     private double TypeGain(FfbEffectType type) => type switch

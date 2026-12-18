@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using X360WheelBridge;
 using X360WheelBridge.Diagnostics;
 using X360WheelBridge.VirtualPad;
@@ -68,6 +69,26 @@ Console.CancelKeyPress += (_, e) =>
     e.Cancel = true;
     cancellation.Cancel();
 };
+
+// Closing the console window (CTRL_CLOSE_EVENT, SIGHUP to .NET) or logging
+// off (SIGTERM) used to kill the bridge without the wheel shutdown, leaving
+// the effect running until it timed out. Windows allows a few seconds after
+// these; hold the handler until the backend has been disposed, so the wheel
+// gets the same stop / free / autocentre-on sequence as after Ctrl+C.
+using var cleanExit = new ManualResetEventSlim(false);
+void OnCloseSignal(PosixSignalContext context)
+{
+    context.Cancel = true;
+    try { cancellation.Cancel(); } catch (ObjectDisposedException) { return; }
+    try { cleanExit.Wait(TimeSpan.FromSeconds(3)); } catch (ObjectDisposedException) { }
+}
+PosixSignalRegistration? TrySignal(PosixSignal signal)
+{
+    try { return PosixSignalRegistration.Create(signal, OnCloseSignal); }
+    catch (Exception) { return null; }   // best effort: Ctrl+C still works
+}
+using var closeSignal = TrySignal(PosixSignal.SIGHUP);
+using var termSignal = TrySignal(PosixSignal.SIGTERM);
 
 switch (command.ToLowerInvariant())
 {
@@ -168,6 +189,7 @@ int WithBackend(Func<IWheelBackend, int> action)
     finally
     {
         backend.Dispose();
+        cleanExit.Set();
     }
 }
 
@@ -191,6 +213,12 @@ int WithRawBackend(Func<RawBackend, int> action)
 }
 
 int Run()
+{
+    try { return RunBridge(); }
+    finally { cleanExit.Set(); }   // the backend is disposed by now
+}
+
+int RunBridge()
 {
     var backend = OpenBackend(config);
     if (backend is null)

@@ -43,6 +43,7 @@ public sealed class InputStallDetector
     private double _lastStatusMs = double.NegativeInfinity;
     private double _lastF8Ms = double.NegativeInfinity;
     private bool _absent;
+    private bool _presenceSeen;   // the receiver has said "pad present" since start / reconnect
     private bool _warned;
 
     public InputStallDetector(double nowMs) => _sinceMs = nowMs;
@@ -82,6 +83,7 @@ public sealed class InputStallDetector
     {
         lock (_gate)
         {
+            _presenceSeen = true;
             if (!_absent)
                 return;
             _absent = false;
@@ -98,9 +100,17 @@ public sealed class InputStallDetector
         lock (_gate)
         {
             _absent = true;
+            _presenceSeen = false;
             _warned = false;
             _shortF8Gaps.Clear();
         }
+    }
+
+    /// <summary>The hint was given another way: do not repeat it for this occurrence.</summary>
+    public void MarkWarned()
+    {
+        lock (_gate)
+            _warned = true;
     }
 
     /// <summary>
@@ -114,12 +124,19 @@ public sealed class InputStallDetector
             while (_shortF8Gaps.Count > 0 && nowMs - _shortF8Gaps.Peek() > F8WindowMs)
                 _shortF8Gaps.Dequeue();
 
-            if (_warned || _absent || nowMs - _lastStatusMs > LinkFreshMs)
+            if (_warned || _absent)
                 return null;
 
-            bool neverReported = _lastInputMs is null && nowMs - _sinceMs >= NoReportAfterConnectMs;
+            // A silent wheel may send nothing at all, not even 00 F8 status
+            // (a bridge restart on hardware: no hint after 60 s because the
+            // link never looked "fresh"). The receiver saying "present" is
+            // proof enough of a live link for the no-report trigger; the F8
+            // burst trigger still needs the packets themselves.
+            bool fresh = nowMs - _lastStatusMs <= LinkFreshMs;
+            bool neverReported = _lastInputMs is null && nowMs - _sinceMs >= NoReportAfterConnectMs
+                                 && (fresh || _presenceSeen);
             bool quiet = (_lastInputMs is null ? nowMs - _sinceMs : nowMs - _lastInputMs.Value) >= QuietInputMs;
-            bool f8Burst = quiet && _shortF8Gaps.Count >= ExtraF8Threshold;
+            bool f8Burst = fresh && quiet && _shortF8Gaps.Count >= ExtraF8Threshold;
 
             if (!neverReported && !f8Burst)
                 return null;

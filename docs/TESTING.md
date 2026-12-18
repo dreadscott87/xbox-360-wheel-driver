@@ -242,6 +242,27 @@ wheel (−127…127, + = right).
 - **buttons**: with `Input.ButtonDebounceMs` at 20, tap X (the contact that
   bounced) in `joy.cpl` and check it gives one press per tap. If it still
   doubles up, try 40
+- **stability on a straight** (`Ffb.BridgeDamping` 0.15, `Ffb.MaxSlewPerSecond`
+  8, `OverallGain` 1.0, `MinForcePercent` 0):
+  - First, with no game running, run `run` and flick the rim by hand. It
+    should feel heavier the faster it moves, and come to rest. If it speeds
+    up or buzzes, the damper sign is wrong; set `BridgeDamping` to 0 and
+    report it.
+  - In the game, drive straight with a light grip, then let go briefly.
+    Report whether steer and force still flip sign every status sample.
+  - If it still swings, try `BridgeDamping` 0.25, then 0.4, and report the
+    lowest value that stops it.
+  - Try `MaxSlewPerSecond` 0 (off) against 8 and say which is calmer. A slew
+    limit can also add lag.
+  - Report whether kerbs and impacts still feel sharp.
+- **restart under a running game**: with the game in a session, stop the
+  bridge with Ctrl+C, start it again, and drive. Then do the same closing
+  the window instead of Ctrl+C. Report whether the wheel comes back without
+  a power cycle, and whether `run` printed "Trying a gentle re-init" and then
+  "Input is back" or the power-cycle hint. If it goes silent, leave
+  `monitor --backend Raw --verbose` running for 30 s, move the wheel, and
+  send the packet list: it shows whether the receiver sends anything at all
+  in that state.
 
 If packets arrive but the wheel is silent, the game side is correct and
 everything left is the output mapping. If no packets arrive, the game is not

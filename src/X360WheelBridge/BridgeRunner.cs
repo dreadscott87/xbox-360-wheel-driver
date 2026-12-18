@@ -38,6 +38,7 @@ public sealed class BridgeRunner : IDisposable
     private const double StationaryAfterMs = 60;
     private double _nextFfbMs;
     private long _frames;
+    private readonly SilentWheelRecovery _recovery = new();
     private readonly ButtonDebouncer _buttons;
     private ushort _lastLoggedButtons;
     private readonly bool _rumbleTexture;
@@ -165,6 +166,8 @@ public sealed class BridgeRunner : IDisposable
                 Console.WriteLine();
                 Console.WriteLine(hint);
             }
+            if (_backend is RawBackend silent)
+                RecoverSilentWheel(silent, nowMs);
 
             nextTickMs += tickMs;
             double sleepMs = nextTickMs - _clock.Elapsed.TotalMilliseconds;
@@ -346,6 +349,33 @@ public sealed class BridgeRunner : IDisposable
         _lastVelocity = velocity;
 
         return new WheelMotion { Position = position, Velocity = velocity, Acceleration = acceleration };
+    }
+
+    /// <summary>
+    /// Present but no input while the game is already driving force feedback
+    /// (a bridge restart under a running game): one gentle re-init, then the
+    /// power-cycle hint if that did not help. See SilentWheelRecovery.
+    /// </summary>
+    private void RecoverSilentWheel(RawBackend raw, double nowMs)
+    {
+        var link = raw.LinkState;
+        switch (_recovery.Update(link == WheelLinkState.AwaitingReport, link == WheelLinkState.Reporting,
+                                 _engine.PacketCount > 0, nowMs))
+        {
+            case SilentWheelRecovery.Step.Reinit:
+                Log($"The wheel is connected but has sent no input for {SilentWheelRecovery.ReinitAfterMs / 1000:0} s " +
+                    "while the game is sending force feedback. Trying a gentle re-init: " + raw.GentleReinit() + ".");
+                break;
+            case SilentWheelRecovery.Step.Hint:
+                raw.SuppressInputStallHint();
+                Console.WriteLine();
+                Console.WriteLine(InputStallDetector.Hint +
+                    " (The re-init did not help. If you simply haven't touched the wheel or pedals, ignore this.)");
+                break;
+            case SilentWheelRecovery.Step.Recovered:
+                Log("Input is back after the re-init. (If you also moved the wheel just then, it may simply have been idle.)");
+                break;
+        }
     }
 
     private void DrawStatus()

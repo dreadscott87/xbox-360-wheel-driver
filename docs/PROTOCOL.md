@@ -141,9 +141,29 @@ A wheel state seen on the project's hardware **[hw]**:
 - **What cleared it.** Only a wheel power cycle: hold Guide about 10 s until
   it switches off, then press it to turn it back on. Reopening the device did
   not help.
-- **Trigger.** Unknown **[unverified]**. Suspects: the device being opened and
-  closed repeatedly by short-lived processes (a burst of quick CLI runs), or a
-  packet from a deep `discover` run.
+- **Trigger.** Unknown **[unverified]**. Seen again after restarting `run`
+  under a running game (AC EVO) **[hw]**, and then the 60 s hint did not fire,
+  so the wheel probably sent no status packets either. Suspects: the device
+  being opened and closed repeatedly by short-lived processes (a burst of
+  quick CLI runs), a packet from a deep `discover` run, or the old exit
+  sequence. That sequence sent six packets back to back: param 0, stop,
+  `0B 03` stop-all, free, `0B 20` autocentre on, rumble off. The handle was
+  then closed at once. Closing the console window skipped it altogether.
+  What the bridge sends on start: the presence inquiry `08 00 0F C0` and the
+  LED, a second LED when the presence answer arrives, and nothing on the
+  effect channel until the first input report. So in this state it never
+  got as far as `0B 04` reset or effect creation.
+- **Mitigations in the bridge [unverified, untested]:**
+  - The exit sequence is now spaced 20 ms apart and drops stop-all: param 0,
+    stop, free, autocentre on, rumble off.
+  - Closing the window (CTRL_CLOSE_EVENT) runs the same exit as Ctrl+C.
+  - When the receiver reports the pad present, no input arrives for 5 s and
+    the game is already sending FFB, `run` tries one gentle re-init: presence
+    inquiry, LED, `0B 20`, rumble off. Nothing from the reset or power-off
+    families. It then reports whether input came back. If it did not, it
+    gives the power-cycle hint 10 s later.
+  - The 60 s hint now also fires when the receiver said "present" and then
+    went quiet, with no status packets at all.
 - **Side effect.** This state produced early reports of "dead" buttons (Y)
   that work fine after a power cycle. Captures that ended early added to that.
 
@@ -152,8 +172,9 @@ via `Wheel/InputStallDetector.cs`. The detector is conservative and only gives
 the hint while the link is alive and the pad is not reported gone. It fires
 on either of two triggers:
 
-1. No input report at all for 60 s after start or reconnect. This can also be
-   an untouched wheel, and the hint says so.
+1. No input report at all for 60 s after start or reconnect, with status
+   packets still arriving or the receiver having reported the pad present.
+   This can also be an untouched wheel, and the hint says so.
 2. No input report for 10 s while F8 packets come faster than their 2 s rhythm
    (three or more gaps under 1 s within 10 s).
 

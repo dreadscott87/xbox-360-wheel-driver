@@ -32,6 +32,7 @@
     <Compile Include="../../src/X360WheelBridge/Wheel/EffectForceOutput.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/ButtonDebouncer.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/InputStallDetector.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/SilentWheelRecovery.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/WheelReport.cs" />
     <Compile Include="../../src/X360WheelBridge/Pad/PadMapping.cs" />
     <Compile Include="../../src/X360WheelBridge/Native/VJoy.cs" />

@@ -56,7 +56,16 @@ and streams the engine's signed torque into it. Rumble (`FfbEngine.Rumble`,
   (`Ffb/TextureExtractor.cs`: 10 Hz second-order high-pass, then an envelope
   follower). AC EVO carries all road texture in one constant force.
 
-`InvertForce: true` is right for AC EVO. XInput can only rumble.
+`InvertForce: true` is right for AC EVO; it flips only open-loop effects,
+never conditions, which the engine computes in the wheel's own frame. With
+no damping of its own, the wheel went into a limit cycle under EVO's strong
+centring force (steer ±0.24, force ∓1). Two settings counter it:
+`Ffb.BridgeDamping` (0.15 by default; torque = −k × velocity, low-passed at
+12 Hz, kept out of the texture) and `Ffb.MaxSlewPerSecond` (8). Both still
+need checking on hardware. Restarting the bridge under a running game can
+leave the wheel silent (PROTOCOL.md 2.1.2). The mitigations are a spaced
+exit sequence, clean exit on window close, and `SilentWheelRecovery`'s
+gentle re-init. XInput can only rumble.
 Periodic and condition effects are still collapsed into that one torque on the
 host; uploading them natively is future work.
 

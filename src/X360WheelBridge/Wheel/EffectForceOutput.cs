@@ -152,28 +152,42 @@ public sealed class EffectForceOutput
     }
 
     /// <summary>
-    /// Stop and free the effect and turn the wheel's autocentre back on.
-    /// Every step is attempted even if one fails.
+    /// Stop and free the effect, turn the wheel's autocentre back on and the
+    /// rumble off, so the wheel is left as it powers up. Every step is
+    /// attempted even if one fails.
     /// </summary>
+    /// <remarks>
+    /// The packets are spaced <see cref="ShutdownGapMs"/> apart, like setup,
+    /// rather than sent back to back: the receiver forwards them over the
+    /// radio, and a burst of six packets in a millisecond, with the handle
+    /// closed straight after, was the shutdown in use when restarts started
+    /// leaving the wheel connected but silent (PROTOCOL.md 2.1.2). Whether
+    /// the burst was the cause is not known. Stop-all (0B 03) is no longer
+    /// sent: stop and free of our one effect say the same thing, and the
+    /// fewer packets the better until the trigger is understood.
+    /// </remarks>
     public void Shutdown()
     {
         if (!_active && Setups == 0)
             return;
-        Try(() => _send(WheelProtocol.ConstantParams(Index, 0)));
-        Try(() => _send(WheelProtocol.Stop(Index)));
-        Try(() => _send(WheelProtocol.DeviceControl(WheelProtocol.ControlStopAll)));
-        Try(() => _send(WheelProtocol.Free(Index)));
-        Try(() => _send(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn)));
-        Try(() => _send(WheelProtocol.RumbleOff()));
+        Step(WheelProtocol.ConstantParams(Index, 0));
+        Step(WheelProtocol.Stop(Index));
+        Step(WheelProtocol.Free(Index));
+        Step(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn));
+        Step(WheelProtocol.RumbleOff());
         _active = false;
         _needsSetup = true;
         _lastMagnitude = 0;
 
-        static void Try(Action a)
+        void Step(byte[] packet)
         {
-            try { a(); } catch { /* the wheel may already be gone */ }
+            try { _send(packet); } catch { /* the wheel may already be gone */ }
+            Thread.Sleep(ShutdownGapMs);
         }
     }
+
+    /// <summary>Gap between shutdown packets; the last one also gives the receiver time to send it.</summary>
+    public const int ShutdownGapMs = 20;
 
     /// <summary>Device gain is 0x40 (none) to 0x7F (full).</summary>
     public static byte ClampGain(int gain) => (byte)Math.Clamp(gain, 0x40, 0x7F);

@@ -161,6 +161,25 @@ public sealed class FfbConfig
     public double OutputSmoothing { get; set; } = 0.0;
 
     /// <summary>
+    /// Bridge-side damper, added to whatever the game asks for: a torque of
+    /// -BridgeDamping x steering velocity, where velocity is in position
+    /// units per second (1.0 = centre to full lock in one second). 0.15 gives
+    /// about 0.3 of full torque resisting a brisk 2 units/s correction. It is
+    /// the friction a real wheel has and this one lacks: without it a strong
+    /// centring force from the game overshoots, and the game's correction
+    /// overshoots back (a limit cycle). 0 turns it off.
+    /// </summary>
+    public double BridgeDamping { get; set; } = 0.15;
+
+    /// <summary>
+    /// Fastest the output torque may change, in full scale per second, so it
+    /// cannot flip from -1 to +1 in one tick. 8 lets a kerb strike through
+    /// (0.8 in 100 ms) but stretches a full reversal over 250 ms. 0 turns it
+    /// off.
+    /// </summary>
+    public double MaxSlewPerSecond { get; set; } = 8.0;
+
+    /// <summary>
     /// Output packet the raw backend sends to the receiver, as hex bytes.
     /// {L} and {R} are replaced with the two 8-bit force channels.
     ///
@@ -437,6 +456,8 @@ public sealed class AppConfig
         Ffb.ResendIntervalMs = Math.Clamp(Ffb.ResendIntervalMs, 0, 5000);
         Ffb.IdleSpringGain = Math.Clamp(Ffb.IdleSpringGain, 0.0, 1.0);
         Ffb.OutputSmoothing = Math.Clamp(Ffb.OutputSmoothing, 0.0, 0.95);
+        Ffb.BridgeDamping = Math.Clamp(Ffb.BridgeDamping, 0.0, 2.0);
+        Ffb.MaxSlewPerSecond = Math.Clamp(Ffb.MaxSlewPerSecond, 0.0, 1000.0);
         Ffb.WheelDeviceGain = Math.Clamp(Ffb.WheelDeviceGain, 0x40, 0x7F);
         Ffb.RumbleGain = Math.Clamp(Ffb.RumbleGain, 0.0, 4.0);
         Ffb.RumbleTextureThreshold = Math.Clamp(Ffb.RumbleTextureThreshold, 0.0, 0.1);

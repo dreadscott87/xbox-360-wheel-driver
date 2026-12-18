@@ -226,6 +226,8 @@ The settings that matter most:
 | `Ffb.MinForcePercent` | `0` | Raise if small forces do nothing — the motor has stiction to overcome. |
 | `Ffb.OutputMode` | `Bidirectional` | How torque maps onto the output channels. |
 | `Ffb.IdleSpringGain` | `0` | Synthetic centring when no game effect is playing. |
+| `Ffb.BridgeDamping` | `0.15` | The bridge's own damper, added to the game's force: torque = −value × steering speed (1.0 = centre to full lock in a second). Stops a strong centring force swinging the wheel lock to lock. Raise to 0.25–0.4 if it still oscillates, lower if the wheel feels heavy. 0 = off. Never fed into the rumble texture. |
+| `Ffb.MaxSlewPerSecond` | `8` | Fastest the output may change, in full scale per second: a full −1 → +1 reversal takes 250 ms, a kerb strike (0.8) 100 ms. 0 = off. |
 | `Ffb.RawForceMode` | `Effect` | Raw mode: `Effect` drives the steering motor (real force feedback); `RumblePacket` sends `RawForcePacket` instead. |
 | `Ffb.WheelDeviceGain` | `127` (`0x7F`) | The wheel's own device gain, sent on connect. Clamped to 64–127. |
 | `Ffb.KeepWheelAutocentre` | `false` | Leave the wheel's built-in centring on while the bridge drives forces. Off by default, because it fights the game. It is always switched back on at exit. |
@@ -441,8 +443,31 @@ only rumble. Then try `WheelBridge torque 32 3000`.
 
 **The wheel is connected but sends no input.** Hold the Guide button about
 10 s to switch the wheel off, then press it to turn it back on. The wheel can
-get stuck sending status packets but no input. `run` and `monitor` print a
-hint when they see this.
+get stuck sending status packets but no input, so far always after a bridge
+restart. `run` and `monitor` print a hint when they see this. If the game is
+already sending force feedback, `run` first tries a gentle re-init after 5 s
+(presence inquiry, LED, autocentre on, rumble off) and says whether input came
+back. Stop the bridge with Ctrl+C or by closing its window; both now run the
+wheel's clean shutdown.
+
+**The wheel swings from lock to lock on a straight.** The game's centring
+force is strong and the wheel has no damping of its own, so each correction
+overshoots: the status line shows steer and force flipping sign every sample.
+`Ffb.BridgeDamping` (default 0.15) and `Ffb.MaxSlewPerSecond` (default 8) are
+there for this. Raise `BridgeDamping` in steps of 0.1. Keep
+`Ffb.OverallGain` at 1.0 and `Ffb.MinForcePercent` at 0 while tuning: both
+raise the loop gain and made it worse on hardware.
+
+**Assetto Corsa EVO ignores the wheel's buttons on its binding screen.** The
+axes work, and Windows sees the buttons (`joy.cpl`, or winmm `joyGetPosEx` on
+the vJoy device), but EVO's binding screen does not react to them. The cause
+is not known. Candidates: EVO reading buttons through a
+different API than axes, or disliking the vJoy device's button count (try
+setting the vJoy device to 16 or 32 buttons in vJoyConf), or wanting a longer
+press than the wheel's report gives. The workaround that works: the virtual
+Xbox 360 controller (see [Game menus](#game-menus-the-virtual-xbox-360-controller)).
+Bind the buttons in EVO to it (the default `MenuOnly` carries every button)
+and keep steering and pedals on vJoy.
 
 **Game menus ignore the wheel.** Install ViGEmBus (see
 [Game menus](#game-menus-the-virtual-xbox-360-controller)) and check that the
@@ -453,7 +478,8 @@ virtual controller. Rebind the action to one device, or hold Back+Start for
 1 s to switch the virtual controller off.
 
 **Small forces do nothing.** Raise `Ffb.MinForcePercent` to 10–20. The motor
-needs a minimum drive to move at all.
+needs a minimum drive to move at all. That step around zero also makes an
+oscillation more likely (see above), so use the lowest value that works.
 
 **The wheel fights the wrong way.** Set `Ffb.InvertForce` to true, or use the
 game's own invert-force-feedback option. Assetto Corsa EVO needs

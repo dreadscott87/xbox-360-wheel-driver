@@ -14,6 +14,9 @@ void Near(string name, double actual, double expected, double tolerance = 0.01)
     => Check(name, Math.Abs(actual - expected) < tolerance, $"got {actual:0.0000}, want {expected:0.0000}");
 
 var still = new WheelMotion { Position = 0, Velocity = 0, Acceleration = 0 };
+// Engine tests that check one tick's arithmetic turn the bridge's own damper
+// and slew limit off; those have their own section.
+FfbConfig Plain() => new FfbConfig { BridgeDamping = 0, MaxSlewPerSecond = 0 };
 
 Console.WriteLine("Direction decoding");
 {
@@ -155,7 +158,7 @@ Console.WriteLine("Envelope");
 Console.WriteLine();
 Console.WriteLine("Full engine");
 {
-    var config = new FfbConfig();
+    var config = Plain();
     var engine = new FfbEngine(config);
     Near("no effects means no force", engine.ComputeTorque(still, 0), 0.0);
 
@@ -488,13 +491,51 @@ Console.WriteLine("Connected-but-silent hint");
     var dead = new InputStallDetector(0);
     dead.OnF8(0);
     Check("no packets for a while: no hint", dead.TakeHint(70_000) is null, "");
+
+    // Restart into a silent wheel: the receiver answers "present", then
+    // nothing at all, not even F8. Seen on hardware; the hint must still come.
+    var mute = new InputStallDetector(0);
+    mute.OnStatusPacket(50);
+    mute.OnConnect(50);
+    Check("present then total silence: no hint before 60 s", mute.TakeHint(59_000) is null, "");
+    Check("present then total silence: hint after 60 s", mute.TakeHint(61_000) is not null, "");
+
+    var given = new InputStallDetector(0);
+    given.OnConnect(0);
+    given.MarkWarned();
+    Check("a hint already given elsewhere is not repeated", given.TakeHint(61_000) is null, "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Silent wheel recovery");
+{
+    var r = new SilentWheelRecovery();
+    var S = SilentWheelRecovery.Step.None;
+    Check("reporting: nothing to do", r.Update(false, true, true, 0) == S, "");
+    Check("awaiting, no game FFB: no re-init", r.Update(true, false, false, 0) == S
+        && r.Update(true, false, false, 20_000) == S, "");
+
+    var g = new SilentWheelRecovery();
+    Check("awaiting with game FFB: not before 5 s", g.Update(true, false, true, 1000) == S
+        && g.Update(true, false, true, 5_900) == S, "");
+    Check("awaiting with game FFB: re-init at 5 s", g.Update(true, false, true, 6_100) == SilentWheelRecovery.Step.Reinit, "");
+    Check("only one re-init", g.Update(true, false, true, 7_000) == S && g.Update(true, false, true, 15_000) == S, "");
+    Check("hint 10 s after the re-init", g.Update(true, false, true, 16_200) == SilentWheelRecovery.Step.Hint, "");
+    Check("hint only once", g.Update(true, false, true, 30_000) == S, "");
+    Check("reports back: recovered", g.Update(false, true, true, 31_000) == SilentWheelRecovery.Step.Recovered, "");
+    Check("then quiet", g.Update(false, true, true, 32_000) == S, "");
+
+    var d = new SilentWheelRecovery();
+    d.Update(true, false, true, 0);
+    d.Update(true, false, true, 5_000);
+    Check("a disconnect after a re-init is not 'recovered'", d.Update(false, false, true, 6_000) == S, "");
 }
 
 Console.WriteLine();
 Console.WriteLine("Effects the bridge never saw created (restart under a running game)");
 {
     // AC EVO after a bridge restart: "start effect 2", then constant updates.
-    var engine = new FfbEngine(new FfbConfig());
+    var engine = new FfbEngine(Plain());
     engine.ApplyOperation(new FfbEffOp { EffectBlockIndex = 2, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
     Near("a start alone gives no force", engine.ComputeTorque(still, 5), 0.0);
     engine.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 2, Magnitude = 64036 });   // -1500
@@ -512,13 +553,13 @@ Console.WriteLine("Effects the bridge never saw created (restart under a running
         engine.ComputeTorque(still, 30), -0.40 * 128 / 255.0, 0.002);
 
     // Constant before start works too.
-    var early = new FfbEngine(new FfbConfig());
+    var early = new FfbEngine(Plain());
     early.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 3, Magnitude = 2500 });
     early.ApplyOperation(new FfbEffOp { EffectBlockIndex = 3, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
     Near("constant then start: torque +0.25", early.ComputeTorque(still, 10), 0.25, 0.001);
 
     // A known effect is never re-typed by a parameter report.
-    var known = new FfbEngine(new FfbConfig());
+    var known = new FfbEngine(Plain());
     known.ApplyEffectReport(new FfbEffReport
     {
         EffectBlockIndex = 4, EffectType = FfbEffectType.Damper, Duration = 0xFFFF, Gain = 255, Polar = 1, Direction = 0x2000,
@@ -527,7 +568,105 @@ Console.WriteLine("Effects the bridge never saw created (restart under a running
     known.ApplyOperation(new FfbEffOp { EffectBlockIndex = 4, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
     Near("a damper stays a damper (no force at rest)",
         known.ComputeTorque(new WheelMotion { Position = 0.5 }, 10), 0.0, 0.001);
+
+    // An inferred condition is not started: AC EVO uploads a damper it never
+    // starts, and spring is only a guess at the type.
+    var cond = new FfbEngine(Plain());
+    cond.ApplyCondition(new FfbEffCond { EffectBlockIndex = 5, PosCoeff = 10000, NegCoeff = 10000, PosSatur = 10000, NegSatur = 10000 });
+    Near("an inferred condition does not play by itself",
+        cond.ComputeTorque(new WheelMotion { Position = 0.5 }, 10), 0.0, 0.001);
+    cond.ApplyOperation(new FfbEffOp { EffectBlockIndex = 5, EffectOp = FfbOp.Start, LoopCount = 1 }, 20);
+    Near("... but plays once the game starts it",
+        cond.ComputeTorque(new WheelMotion { Position = 0.5 }, 30), -0.5, 0.001);
 }
+
+Console.WriteLine();
+Console.WriteLine("InvertForce flips the game's open-loop force, not conditions");
+{
+    var config = Plain();
+    config.InvertForce = true;
+    var engine = new FfbEngine(config);
+    engine.ApplyEffectReport(new FfbEffReport
+    {
+        EffectBlockIndex = 1, EffectType = FfbEffectType.Spring, Duration = 0xFFFF, Gain = 255, Polar = 1, Direction = 0x2000,
+    });
+    engine.ApplyCondition(new FfbEffCond { EffectBlockIndex = 1, PosCoeff = 10000, NegCoeff = 10000, PosSatur = 10000, NegSatur = 10000 });
+    engine.ApplyOperation(new FfbEffOp { EffectBlockIndex = 1, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
+    Near("inverted: a spring still pulls a right-turned wheel left",
+        engine.ComputeTorque(new WheelMotion { Position = 0.4 }, 10), -0.4, 0.001);
+
+    engine.ApplyEffectReport(new FfbEffReport
+    {
+        EffectBlockIndex = 2, EffectType = FfbEffectType.Constant, Duration = 0xFFFF, Gain = 255, Polar = 1, Direction = 0x2000,
+    });
+    engine.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 2, Magnitude = 3000 });
+    engine.ApplyOperation(new FfbEffOp { EffectBlockIndex = 2, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
+    Near("inverted: constant +0.3 becomes -0.3 on top of the spring",
+        engine.ComputeTorque(new WheelMotion { Position = 0.4 }, 20), -0.7, 0.001);
+}
+
+Console.WriteLine();
+Console.WriteLine("Bridge damper and slew limit");
+{
+    Check("damper opposes rightward motion", FfbEngine.BridgeDamperTorque(2.0, 0.15) < 0, "");
+    Check("damper opposes leftward motion", FfbEngine.BridgeDamperTorque(-2.0, 0.15) > 0, "");
+    Near("damper: 0.15 x 2 units/s = -0.30", FfbEngine.BridgeDamperTorque(2.0, 0.15), -0.30, 1e-9);
+    Near("damper: no velocity, no torque", FfbEngine.BridgeDamperTorque(0.0, 0.15), 0.0, 1e-12);
+    Near("damper: capped at full scale", FfbEngine.BridgeDamperTorque(50.0, 0.15), -1.0, 1e-12);
+    Near("damper off", FfbEngine.BridgeDamperTorque(3.0, 0.0), 0.0, 1e-12);
+
+    Near("slew: -1 to +1 at 8/s over 10 ms moves 0.08", FfbEngine.SlewLimit(-1.0, 1.0, 8.0, 0.01), -0.92, 1e-9);
+    Near("slew: small steps pass", FfbEngine.SlewLimit(0.30, 0.35, 8.0, 0.01), 0.35, 1e-9);
+    Near("slew: falls as fast as it rises", FfbEngine.SlewLimit(0.5, -0.5, 8.0, 0.01), 0.42, 1e-9);
+    Near("slew off", FfbEngine.SlewLimit(-1.0, 1.0, 0.0, 0.01), 1.0, 1e-12);
+
+    // Through the engine: no game effects, wheel still -> exactly zero.
+    var config = new FfbConfig();   // defaults: damping 0.15, slew 8/s
+    var engine = new FfbEngine(config);
+    double z = 0;
+    for (double t = 0; t <= 200; t += 10) z = engine.ComputeTorque(still, t);
+    Near("engine: still wheel, no effects, zero torque", z, 0.0, 1e-12);
+
+    // Turning right at 2 units/s: the damper pushes left, settling at -0.30
+    // once the velocity filter has caught up.
+    double d = 0;
+    for (double t = 210; t <= 600; t += 10) d = engine.ComputeTorque(new WheelMotion { Position = 0.2, Velocity = 2.0 }, t);
+    Near("engine: damper settles to -0.15 x 2", d, -0.30, 0.005);
+
+    // A constant force of +1 flipping to -1: the output may not follow in
+    // one tick, but gets there within 250 ms.
+    var flip = new FfbEngine(new FfbConfig { BridgeDamping = 0 });
+    flip.ApplyEffectReport(new FfbEffReport
+    {
+        EffectBlockIndex = 1, EffectType = FfbEffectType.Constant, Duration = 0xFFFF, Gain = 255, Polar = 1, Direction = 0x2000,
+    });
+    flip.ApplyOperation(new FfbEffOp { EffectBlockIndex = 1, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
+    flip.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 1, Magnitude = 10000 });
+    double f = 0;
+    for (double t = 0; t <= 300; t += 10) f = flip.ComputeTorque(still, t);
+    Near("slew: reaches +1 from rest", f, 1.0, 1e-3);
+    flip.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 1, Magnitude = -10000 });
+    double first = flip.ComputeTorque(still, 310);
+    Near("slew: one tick after a flip, only 0.08 down", first, 0.92, 1e-3);
+    double at100 = 0;
+    for (double t = 320; t <= 400; t += 10) at100 = flip.ComputeTorque(still, t);
+    Near("slew: 100 ms after the flip, down by 0.8", at100, 0.20, 1e-3);
+    for (double t = 410; t <= 600; t += 10) f = flip.ComputeTorque(still, t);
+    Near("slew: full -1 within 250 ms", f, -1.0, 1e-3);
+
+    // Neither feeds the rumble texture: the texture comes from the game's
+    // open-loop force only, so damping a fast wiggle adds no rumble.
+    var quiet = new FfbEngine(new FfbConfig { RumbleMode = RumbleMode.Auto, BridgeDamping = 1.0 });
+    double rumble = 0;
+    for (double t = 0; t <= 1000; t += 10)
+    {
+        quiet.ComputeTorque(new WheelMotion { Velocity = Math.Sin(2 * Math.PI * 30 * t / 1000) * 3 }, t);
+        var (s1, b1) = quiet.Rumble;
+        rumble = Math.Max(rumble, Math.Max(s1, b1));
+    }
+    Near("damper wiggle: no rumble texture", rumble, 0.0, 1e-12);
+}
+
 
 Console.WriteLine();
 Console.WriteLine("Rumble texture from the force signal");
