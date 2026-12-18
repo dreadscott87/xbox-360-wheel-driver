@@ -1,6 +1,7 @@
 using X360WheelBridge;
 using X360WheelBridge.Ffb;
 using X360WheelBridge.Native;
+using X360WheelBridge.VirtualPad;
 using X360WheelBridge.Wheel;
 
 int failures = 0;
@@ -597,6 +598,57 @@ Console.WriteLine("Rumble texture from the force signal");
     Check("engine, bumpy constant: rumble", bumps.Small > 0 || bumps.Big > 0, $"{bumps}");
     var oldMode = Drive(Engine(RumbleMode.Texture), t => t >= 1000 && (int)(t / 60) % 2 == 0 ? 5500 : 4000);
     Check("engine, Texture mode ignores the force signal", oldMode.Small == 0 && oldMode.Big == 0, $"{oldMode}");
+}
+
+Console.WriteLine();
+Console.WriteLine("Virtual Xbox 360 controller mapping");
+{
+    // Every wheel button reaches the pad as the same XInput bit.
+    bool allOneToOne = true;
+    foreach (XInputButton b in Enum.GetValues<XInputButton>())
+    {
+        var r = new WheelReport { Buttons = (ushort)b };
+        var p = PadMapper.Map(r, PadMode.Full, enabled: true, hideChord: false);
+        if (p.Buttons != (ushort)b) { allOneToOne = false; Console.WriteLine($"    {b}: got 0x{p.Buttons:X4}"); }
+    }
+    Check("A/B/X/Y, LB/RB, Back, Start, Guide, D-pad, thumbs map 1:1", allOneToOne, "");
+    Check("A is 0x1000 and Y is 0x8000 on the pad",
+        PadMapper.Map(new WheelReport { Buttons = 0x1000 }, PadMode.Full, true, false).Buttons == 0x1000 &&
+        PadMapper.Map(new WheelReport { Buttons = 0x8000 }, PadMode.Full, true, false).Buttons == 0x8000, "");
+    Check("the unused bit 0x0800 is dropped",
+        PadMapper.Map(new WheelReport { Buttons = 0x0800 }, PadMode.Full, true, false).Buttons == 0, "");
+
+    var driving = new WheelReport { Buttons = 0x1000 | 0x0001, Steering = -32768, Brake = 200, Accelerator = 50 };
+    var full = PadMapper.Map(driving, PadMode.Full, true, false);
+    Check("Full: steering to left stick X", full.LeftThumbX == -32768, full.ToString());
+    Check("Full: brake to LT, throttle to RT", full.LeftTrigger == 200 && full.RightTrigger == 50, full.ToString());
+    Check("Full: full right lock is +32767",
+        PadMapper.Map(new WheelReport { Steering = 32767 }, PadMode.Full, true, false).LeftThumbX == 32767, "");
+
+    var menu = PadMapper.Map(driving, PadMode.MenuOnly, true, false);
+    Check("MenuOnly: buttons and D-pad pass", menu.Buttons == (0x1000 | 0x0001), menu.ToString());
+    Check("MenuOnly: stick and triggers stay neutral",
+        menu.LeftThumbX == 0 && menu.LeftTrigger == 0 && menu.RightTrigger == 0, menu.ToString());
+    Check("Off: neutral", PadMapper.Map(driving, PadMode.Off, true, false) == PadReport.Neutral, "");
+    Check("toggled off: neutral", PadMapper.Map(driving, PadMode.Full, false, false) == PadReport.Neutral, "");
+
+    var chord = new WheelReport { Buttons = 0x0020 | 0x0010 | 0x1000 };
+    Check("toggle chord held: Back and Start are hidden, A still passes",
+        PadMapper.Map(chord, PadMode.MenuOnly, true, hideChord: true).Buttons == 0x1000, "");
+    Check("Back alone still passes",
+        PadMapper.Map(new WheelReport { Buttons = 0x0020 }, PadMode.MenuOnly, true, hideChord: true).Buttons == 0x0020, "");
+    Check("with the chord disabled, Back+Start pass",
+        PadMapper.Map(chord, PadMode.MenuOnly, true, hideChord: false).Buttons == (0x0020 | 0x0010 | 0x1000), "");
+
+    var toggle = new PadToggle(1000);
+    const ushort BackStart = 0x0030;
+    Check("chord not yet held long enough", !toggle.Update(BackStart, 0) && !toggle.Update(BackStart, 999), "");
+    Check("chord held 1 s toggles", toggle.Update(BackStart, 1000), "");
+    Check("only once per hold", !toggle.Update(BackStart, 1500) && !toggle.Update(BackStart, 3000), "");
+    toggle.Update(0x0020, 3010);   // Start let go
+    Check("after letting go, holding again toggles again",
+        !toggle.Update(BackStart, 3020) && toggle.Update(BackStart, 4020), "");
+    Check("Back or Start alone never toggles", !new PadToggle(1000).Update(0x0010, 0) && !toggle.Update(0x0010, 9000), "");
 }
 
 Console.WriteLine();

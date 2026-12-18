@@ -25,6 +25,10 @@ PROTOCOL.md 2.1.2, which only a Guide-hold power cycle clears; `run`/`monitor`
 hint at it via `InputStallDetector`). X bounces, hence `Input.ButtonDebounceMs`. Still being verified: rumble texture from the
 force signal (`RumbleMode: Auto`). Follow `docs/TESTING.md`.
 
+Virtual Xbox 360 controller (raw backend, needs ViGEmBus, `Pad.Mode`
+MenuOnly by default) so game menus that only take XInput work; never fatal if
+ViGEmBus is missing.
+
 Config: `%APPDATA%\WheelBridge\config.json`, falling back to `config.json`
 next to the exe for portable use (`AppConfig.ResolvePath`).
 
@@ -70,6 +74,7 @@ every result is a zero.
 | `src/X360WheelBridge/Wheel/WheelProtocol.cs` | Effect-protocol packet builders, IN-packet decoder, never-send list. |
 | `src/X360WheelBridge/Wheel/EffectForceOutput.cs` | Keeps one constant effect alive and streams torque into it. Raw `run`'s force path. |
 | `src/X360WheelBridge/Wheel/ButtonDebouncer.cs` | Per-button debounce: press at once, release once open for `Input.ButtonDebounceMs`. |
+| `src/X360WheelBridge/Pad/` | Optional virtual Xbox 360 controller for game menus: `PadMapping.cs` (pure mapping, `Pad.Mode`, Back+Start toggle), `IVirtualPad`, `ViGEmPad.cs` (the only code touching ViGEmBus). |
 | `src/X360WheelBridge/Diagnostics/FfbCommands.cs` | `send`, `ffbtest`, `torque`, `ffbdemo`. |
 | `src/X360WheelBridge/Diagnostics/MotorDiscovery.cs` | Closed-loop search for a command that drives the motor. |
 | `tests/X360WheelBridge.Tests/` | Maths tests. Run anywhere, no Windows needed. |

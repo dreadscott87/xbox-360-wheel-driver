@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using X360WheelBridge.Ffb;
 using X360WheelBridge.Native;
+using X360WheelBridge.VirtualPad;
 using X360WheelBridge.Wheel;
 
 namespace X360WheelBridge;
@@ -40,11 +41,30 @@ public sealed class BridgeRunner : IDisposable
     private readonly ButtonDebouncer _buttons;
     private readonly bool _rumbleTexture;
 
-    public BridgeRunner(AppConfig config, IWheelBackend backend, VJoyFeeder feeder)
+    // Optional virtual Xbox 360 controller (Pad.Mode), for game menus.
+    private IVirtualPad? _pad;
+    private readonly PadToggle _padToggle;
+    private bool _padEnabled = true;
+    private PadReport? _lastPadReport;
+    private readonly bool _forwardRumble;
+
+    public BridgeRunner(AppConfig config, IWheelBackend backend, VJoyFeeder feeder, IVirtualPad? pad = null)
     {
         _config = config;
         _backend = backend;
         _feeder = feeder;
+        _pad = pad;
+        _padToggle = new PadToggle(config.Pad.ToggleHoldMs);
+        _forwardRumble = pad is not null && config.Pad.ForwardRumble && backend is RawBackend;
+        if (_forwardRumble && backend is RawBackend forwardTo)
+        {
+            pad!.Rumble += (large, small) =>
+            {
+                // XInput's large motor is the low, deep one: the wheel's big motor.
+                if (_padEnabled) forwardTo.SetExternalRumble(small, large);
+                else forwardTo.SetExternalRumble(0, 0);
+            };
+        }
 
         _buttons = new ButtonDebouncer(config.Input.ButtonDebounceMs);
         _rumbleTexture = config.Ffb.RumbleMode != RumbleMode.Off;
@@ -112,7 +132,7 @@ public sealed class BridgeRunner : IDisposable
                     // Texture on the rumble motors, alongside the steering
                     // torque (raw Effect mode only; elsewhere the rumble
                     // channels already carry the torque).
-                    if (_rumbleTexture && _backend is RawBackend { EffectOutput: not null } raw)
+                    if ((_rumbleTexture || _forwardRumble) && _backend is RawBackend { EffectOutput: not null } raw)
                     {
                         var (small, big) = _engine.Rumble;
                         raw.SetRumble(small, big);
@@ -131,6 +151,7 @@ public sealed class BridgeRunner : IDisposable
                 // left the wheel with no force after any wheel drop-out until the
                 // game restarted. The wheel-side motor setup redoes itself.
                 _buttons.Reset();
+                SubmitPad(PadReport.Neutral);   // let go of everything while the wheel is away
                 _lastMotionMs = 0;
                 _lastVelocity = 0;
             }
@@ -191,6 +212,50 @@ public sealed class BridgeRunner : IDisposable
         var debounced = report;
         debounced.Buttons = _buttons.Update(report.Buttons, nowMs);
         FeedButtons(debounced);
+        FeedPad(debounced, nowMs);
+    }
+
+    /// <summary>
+    /// The virtual pad: the toggle chord, then the mapped report, submitted
+    /// only when it changes (a wheel at rest costs nothing; a moving wheel in
+    /// Full mode at most one submit per loop tick).
+    /// </summary>
+    private void FeedPad(in WheelReport report, double nowMs)
+    {
+        if (_pad is null)
+            return;
+
+        if (_config.Pad.ToggleChord && _padToggle.Update(report.Buttons, nowMs))
+        {
+            _padEnabled = !_padEnabled;
+            if (!_padEnabled && _forwardRumble && _backend is RawBackend raw)
+                raw.SetExternalRumble(0, 0);
+            Console.WriteLine();
+            Console.WriteLine(_padEnabled
+                ? $"Virtual Xbox 360 controller ON ({_config.Pad.Mode}). Back+Start for {_config.Pad.ToggleHoldMs} ms to switch it off."
+                : "Virtual Xbox 360 controller OFF (neutral). Back+Start again to switch it back on.");
+        }
+
+        SubmitPad(PadMapper.Map(report, _config.Pad.Mode, _padEnabled, _config.Pad.ToggleChord));
+    }
+
+    private void SubmitPad(in PadReport padReport)
+    {
+        if (_pad is null || _lastPadReport == padReport)
+            return;
+        try
+        {
+            _pad.Submit(padReport);
+            _lastPadReport = padReport;
+        }
+        catch (Exception ex)
+        {
+            // Never take the bridge down for the pad.
+            Console.WriteLine();
+            Console.WriteLine($"Virtual Xbox 360 controller stopped ({ex.GetType().Name}: {ex.Message}); carrying on without it.");
+            try { _pad.Dispose(); } catch { }
+            _pad = null;
+        }
     }
 
     /// <summary>
@@ -294,6 +359,7 @@ public sealed class BridgeRunner : IDisposable
                           : "") +
                       $"fx {status.ActiveEffects}/{status.AllocatedEffects} " +
                       $"upd {_engine.ParameterReportsPerSecond,3:0}/s " +
+                      (_pad is null ? "" : _padEnabled ? "pad on " : "pad off ") +
                       $"pkts {_engine.PacketCount}   ");
     }
 
@@ -316,6 +382,10 @@ public sealed class BridgeRunner : IDisposable
 
     public void Dispose()
     {
+        if (_pad is not null)
+        {
+            try { _pad.Submit(PadReport.Neutral); } catch { }
+        }
         _ffbBridge.Dispose();
     }
 

@@ -500,7 +500,23 @@ public sealed class RawBackend : IWheelBackend
             return;
         byte s = FfbEngine.RumbleByte(small * _rumbleGain, _rumbleFloorPercent);
         byte b = FfbEngine.RumbleByte(big * _rumbleGain, _rumbleFloorPercent);
+        // Game rumble from the virtual pad (Pad.ForwardRumble): the louder wins.
+        s = Math.Max(s, _externalSmall);
+        b = Math.Max(b, _externalBig);
         SendRumble(s, b);
+    }
+
+    private volatile byte _externalSmall, _externalBig;
+
+    /// <summary>
+    /// Rumble from another source (a game's XInput rumble on the virtual
+    /// pad), combined with the texture rumble by taking the louder of the
+    /// two on the next <see cref="SetRumble"/>. Any thread.
+    /// </summary>
+    public void SetExternalRumble(byte small, byte big)
+    {
+        _externalSmall = small;
+        _externalBig = big;
     }
 
     private void SendRumble(byte small, byte big)

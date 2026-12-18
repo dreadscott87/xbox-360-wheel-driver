@@ -4,13 +4,19 @@
     bridge, and explains how to fix whatever is missing.
 
 .DESCRIPTION
-    Read-only. It inspects the wireless receiver's driver binding, the vJoy
-    installation, and whether HidHide is present, then prints what to do next.
-    Nothing is installed or changed.
+    It inspects the wireless receiver's driver binding, the vJoy installation,
+    whether HidHide is present, and whether ViGEmBus (for the optional virtual
+    Xbox 360 controller) is installed, then prints what to do next.
+
+    It changes nothing, with one exception: if ViGEmBus is missing it offers to
+    install it with winget, and only does so if you answer "y".
 
 .PARAMETER Raw
     Also report on raw (WinUSB) mode, which is needed to send force commands
     that XInput cannot reach.
+
+.PARAMETER NoInstallPrompt
+    Never offer to install anything; just report.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\wheel-setup.ps1
@@ -18,7 +24,8 @@
 
 [CmdletBinding()]
 param(
-    [switch]$Raw
+    [switch]$Raw,
+    [switch]$NoInstallPrompt
 )
 
 $ErrorActionPreference = 'Stop'
@@ -200,6 +207,44 @@ if ($Raw) {
     Write-Host '  Browse > Let me pick > Xbox 360 Peripherals > Xbox 360 Wireless' -ForegroundColor Gray
     Write-Host '  Receiver for Windows. Or just uninstall the device with "delete the' -ForegroundColor Gray
     Write-Host '  driver software" ticked and re-plug it.' -ForegroundColor Gray
+}
+
+# ---------------------------------------------------------------------------
+
+Write-Heading 'Virtual Xbox 360 controller (optional)'
+
+Write-Host '  Games such as Assetto Corsa EVO only let an XInput pad drive their menus.'
+Write-Host '  With ViGEmBus installed, WheelBridge adds a virtual Xbox 360 controller'
+Write-Host '  carrying the wheel''s buttons (Pad.Mode, MenuOnly by default).'
+Write-Host ''
+
+$vigem = Get-Service -Name 'ViGEmBus' -ErrorAction SilentlyContinue
+if ($vigem) {
+    Write-Good "ViGEmBus is installed (service state: $($vigem.Status))."
+}
+else {
+    Write-Warn2 'ViGEmBus is not installed. The bridge works without it; only the virtual controller is missing.'
+    Write-Step 'Download: https://github.com/nefarius/ViGEmBus/releases  (BSD-3-Clause; retired by its'
+    Write-Step 'author in 2023, still works and is widely used)'
+    Write-Step 'Or:       winget install --id ViGEm.ViGEmBus -e'
+
+    $winget = Get-Command winget -ErrorAction SilentlyContinue
+    if (-not $NoInstallPrompt -and $winget -and [Environment]::UserInteractive) {
+        Write-Host ''
+        $answer = Read-Host '  Install ViGEmBus now with winget? It is a kernel driver; Windows will ask for admin rights. [y/N]'
+        if ($answer -match '^(y|yes)$') {
+            & winget install --id ViGEm.ViGEmBus -e --accept-package-agreements
+            if ($LASTEXITCODE -eq 0) {
+                Write-Good 'ViGEmBus installed. A reboot is not normally needed; restart WheelBridge.'
+            }
+            else {
+                Write-Bad "winget exited with code $LASTEXITCODE. Install it by hand from the link above."
+            }
+        }
+        else {
+            Write-Step 'Left alone.'
+        }
+    }
 }
 
 # ---------------------------------------------------------------------------

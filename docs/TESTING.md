@@ -233,6 +233,12 @@ wheel (−127…127, + = right).
   - whether smooth road stays silent (if not, raise
     `Ffb.RumbleTextureThreshold`, default 0.03);
   - whether the steering force feels the same as with `"RumbleMode": "Off"`.
+- **virtual controller** (needs ViGEmBus; `info` says whether it is there):
+  the `run` header's `Pad:` line. In `joy.cpl` an "Xbox 360 Controller"
+  should appear next to vJoy. Report:
+  - whether AC EVO's menus can be driven with the wheel's buttons and D-pad;
+  - whether anything acts twice in-car;
+  - whether holding Back+Start for 1 s prints the toggle and `pad off`.
 - **buttons**: with `Input.ButtonDebounceMs` at 20, tap X (the contact that
   bounced) in `joy.cpl` and check it gives one press per tap. If it still
   doubles up, try 40

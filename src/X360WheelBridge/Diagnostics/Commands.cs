@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using X360WheelBridge.Native;
+using X360WheelBridge.VirtualPad;
 using X360WheelBridge.Wheel;
 
 namespace X360WheelBridge.Diagnostics;
@@ -23,6 +24,7 @@ public static class Commands
         ReportReceivers();
         Console.WriteLine();
         ReportVJoy(config);
+        ReportVirtualPad(config);
         return 0;
     }
 
@@ -93,6 +95,17 @@ public static class Commands
             foreach (string line in error.Split(Environment.NewLine))
                 Console.WriteLine($"    {line}");
         }
+    }
+
+    private static void ReportVirtualPad(AppConfig config)
+    {
+        Console.WriteLine();
+        Console.WriteLine($"Virtual Xbox 360 controller (Pad.Mode = {config.Pad.Mode}):");
+        bool ok = ViGEmPad.Probe(out string message);
+        Console.WriteLine($"  {(ok ? "ok" : "--")}  {message}");
+        if (!ok && config.Pad.Mode != PadMode.Off)
+            Console.WriteLine("      Optional: without it the bridge runs as before, but game menus that only take an " +
+                              "XInput pad need the mouse. tools\\wheel-setup.ps1 offers to install it.");
     }
 
     private static void ReportVJoy(AppConfig config)

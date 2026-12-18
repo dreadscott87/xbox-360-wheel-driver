@@ -93,6 +93,9 @@ and nothing moves.
 - [.NET 8 SDK](https://dotnet.microsoft.com/download) to build.
 - Optional: [HidHide](https://github.com/nefarius/HidHide), to hide the
   physical wheel from games so they bind to the vJoy device.
+- Optional: [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases), for the
+  virtual Xbox 360 controller that lets the wheel drive game menus (see
+  [Game menus](#game-menus-the-virtual-xbox-360-controller)).
 
 ## Setup
 
@@ -235,6 +238,9 @@ The settings that matter most:
 | `Ffb.RumbleHighFrequencyHz` | `40` | Texture at or above this goes to the small motor, below it to the big one. |
 | `Ffb.RumbleImpactMaxMs` | `200` | Constant/ramp effects this short or shorter count as impacts (big motor). 0 = off. |
 | `Ffb.RumbleFloorPercent` | `40` | Any rumble is lifted to at least this level: 25% alone is not felt on the wheel, 50% is. |
+| `Pad.Mode` | `MenuOnly` | Virtual Xbox 360 controller: `Off`, `MenuOnly` (buttons and D-pad only), `Full` (plus steering on the left stick and pedals on the triggers). Needs ViGEmBus. |
+| `Pad.ForwardRumble` | `false` | Pass rumble a game sends to the virtual controller on to the wheel's rumble motors. |
+| `Pad.ToggleChord` / `Pad.ToggleHoldMs` | `true` / `1000` | Hold Back+Start this long to switch the virtual controller on or off. |
 | `Input.ButtonDebounceMs` | `20` | Presses pass at once; a release counts only after the contact stays open this long, so chattering contacts give one press, not a burst. 0 = off. |
 | `Ffb.RawForcePacket` | rumble packet | The output packet in `RumblePacket` mode. `discover` writes this. |
 
@@ -310,6 +316,62 @@ Receiver for Windows.
 `tools\wheel-setup.ps1 -Raw` prints this too, and reports which driver is
 currently bound.
 
+## Game menus: the virtual Xbox 360 controller
+
+In raw mode games only see the vJoy device, which is a DirectInput wheel. Many
+sims, Assetto Corsa EVO among them, only let an **XInput pad** drive their
+menus. With [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases)
+installed, `run` adds a virtual Xbox 360 controller alongside vJoy, so the
+wheel can drive menus too.
+
+**Install ViGEmBus** with one of these:
+- the installer from the releases page;
+- `winget install --id ViGEm.ViGEmBus -e`;
+- `tools\wheel-setup.ps1`, which offers to install it and asks first.
+
+Without ViGEmBus the bridge runs exactly as before. It prints a note and
+carries on, and `info` shows whether ViGEmBus is present.
+
+**What the virtual controller carries** depends on `Pad.Mode`:
+
+| `Pad.Mode` | Buttons, D-pad, thumb clicks | Left stick X / LT / RT |
+| --- | --- | --- |
+| `MenuOnly` (default) | A/B/X/Y, LB/RB (paddles), Back, Start, Guide, D-pad, thumbs, 1:1 | neutral |
+| `Full` | as above | steering / brake / throttle |
+| `Off` | — no virtual controller — | |
+
+`MenuOnly` is the default because a game that reads both devices then gets
+steering and pedals from vJoy only. It never gets a second, unshaped steering
+input from the pad. Use `Full` for games that only accept an XInput pad
+in-car.
+
+**Double input.** A game may see a wheel button on vJoy and the same button
+on the pad at once. Most sims bind each action to one device, so this is
+usually harmless. If a game reacts twice, or its default pad bindings get in
+the way while driving, hold **Back+Start for 1 s** to switch the virtual
+controller off. It stays connected but goes neutral. Hold them again to switch
+it back on. The state is printed, and the status line shows `pad on` or
+`pad off`. While both are held, Back and Start are not passed to the pad.
+
+**Guide.** The Guide button is passed through. On Windows, Guide on an Xbox
+controller can open the Xbox Game Bar. Turn that off in Settings → Gaming →
+Xbox Game Bar if it gets in the way.
+
+**Rumble.** Rumble that a game sends to the virtual controller is ignored by
+default. With `Pad.ForwardRumble: true` it goes to the wheel's rumble motors,
+and the louder of it and the bridge's own texture rumble wins.
+
+**XInput backend.** With the receiver on the Xbox driver, the wheel already
+is an XInput pad, so no virtual controller is created.
+
+**Licensing and status.**
+- **ViGEmBus** is a kernel driver under the BSD-3-Clause licence.
+- **Nefarius.ViGEm.Client**, the .NET client compiled into WheelBridge, is
+  MIT-licensed.
+- **Status:** both are by Benjamin Höglinger-Stelzer (Nefarius), who retired
+  the project in 2023. The repositories are archived, but the final releases
+  still work and are widely used.
+
 ## How it works
 
 | Piece | File |
@@ -382,6 +444,14 @@ only rumble. Then try `WheelBridge torque 32 3000`.
 get stuck sending status packets but no input. `run` and `monitor` print a
 hint when they see this.
 
+**Game menus ignore the wheel.** Install ViGEmBus (see
+[Game menus](#game-menus-the-virtual-xbox-360-controller)) and check that the
+`run` header's `Pad:` line says "virtual Xbox 360 controller".
+
+**A button acts twice in a game.** The game is reading both vJoy and the
+virtual controller. Rebind the action to one device, or hold Back+Start for
+1 s to switch the virtual controller off.
+
 **Small forces do nothing.** Raise `Ffb.MinForcePercent` to 10–20. The motor
 needs a minimum drive to move at all.
 
@@ -410,6 +480,7 @@ Close it, or point `VJoyDeviceId` at a different device.
 - [Force feedback on the Xbox 360 racing wheel via the wireless receiver](https://learn.microsoft.com/en-us/answers/questions/2427669/force-feedback-on-xbox-360-racing-wheel-using-wire) — Microsoft's non-answer on the promised drivers
 - [Xbox 360 Wireless Racing Wheel](https://en.wikipedia.org/wiki/Xbox_360_Wireless_Racing_Wheel) — hardware, 270° range, AC adapter requirement
 - [vJoy](https://github.com/BrunnerInnovation/vJoy) — virtual device and its FFB interface
+- [ViGEmBus](https://github.com/nefarius/ViGEmBus) (BSD-3-Clause) and [ViGEm.NET / Nefarius.ViGEm.Client](https://github.com/nefarius/ViGEm.NET) (MIT) — the virtual Xbox 360 controller
 - [Xenia](https://github.com/xenia-project/xenia) — establishes that the console's only controller output call carried two 16-bit magnitudes
 
 ## Support

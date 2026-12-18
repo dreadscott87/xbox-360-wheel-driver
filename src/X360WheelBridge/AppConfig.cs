@@ -239,6 +239,47 @@ public sealed class FfbConfig
     public double RumbleFloorPercent { get; set; } = 40.0;
 }
 
+/// <summary>What the optional virtual Xbox 360 controller carries.</summary>
+public enum PadMode
+{
+    /// <summary>No virtual controller.</summary>
+    Off,
+
+    /// <summary>
+    /// Buttons and D-pad only; stick and triggers stay neutral. Lets games
+    /// whose menus only answer an XInput pad be driven from the wheel,
+    /// without a second steering/pedal input reaching the game in-car.
+    /// </summary>
+    MenuOnly,
+
+    /// <summary>Buttons, steering on the left stick X, brake on LT, throttle on RT.</summary>
+    Full,
+}
+
+/// <summary>The optional virtual Xbox 360 controller (needs ViGEmBus).</summary>
+public sealed class PadConfig
+{
+    public PadMode Mode { get; set; } = PadMode.MenuOnly;
+
+    /// <summary>
+    /// Pass rumble that a game sends to the virtual controller on to the
+    /// wheel's rumble motors (the louder of it and the bridge's own texture
+    /// rumble wins). Off by default: a game that sees both devices may
+    /// rumble the pad for things the force feedback already conveys.
+    /// </summary>
+    public bool ForwardRumble { get; set; } = false;
+
+    /// <summary>
+    /// Holding Back + Start for <see cref="ToggleHoldMs"/> switches the
+    /// virtual controller's output on or off (it stays connected, but sends
+    /// a neutral report while off). While both are held they are not passed
+    /// to the virtual controller.
+    /// </summary>
+    public bool ToggleChord { get; set; } = true;
+
+    public int ToggleHoldMs { get; set; } = 1000;
+}
+
 /// <summary>Input handling that is not specific to one axis.</summary>
 public sealed class InputConfig
 {
@@ -288,6 +329,7 @@ public sealed class AppConfig
     public PedalConfig Brake { get; set; } = new();
     public FfbConfig Ffb { get; set; } = new();
     public InputConfig Input { get; set; } = new();
+    public PadConfig Pad { get; set; } = new();
 
     /// <summary>Print a live status line while running.</summary>
     public bool ShowStatusLine { get; set; } = true;
@@ -404,6 +446,8 @@ public sealed class AppConfig
         Ffb.RumbleFloorPercent = Math.Clamp(Ffb.RumbleFloorPercent, 0.0, 100.0);
         Input ??= new InputConfig();
         Input.ButtonDebounceMs = Math.Clamp(Input.ButtonDebounceMs, 0, 250);
+        Pad ??= new PadConfig();
+        Pad.ToggleHoldMs = Math.Clamp(Pad.ToggleHoldMs, 200, 5000);
 
         static void Clamp(object o)
         {

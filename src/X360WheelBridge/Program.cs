@@ -1,5 +1,6 @@
 using X360WheelBridge;
 using X360WheelBridge.Diagnostics;
+using X360WheelBridge.VirtualPad;
 using X360WheelBridge.Wheel;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -205,13 +206,31 @@ int Run()
             return 1;
         }
 
+        // Optional virtual Xbox 360 controller for game menus. Never fatal.
+        IVirtualPad? pad = null;
+        string padStatus = "off (Pad.Mode)";
+        if (config.Pad.Mode != PadMode.Off && backend is not RawBackend)
+        {
+            padStatus = "not needed - on the XInput backend the wheel itself is an XInput pad";
+        }
+        else if (config.Pad.Mode != PadMode.Off)
+        {
+            pad = ViGEmPad.TryCreate(out string padMessage);
+            padStatus = pad is null
+                ? $"none - {padMessage} Carrying on without it."
+                : $"virtual Xbox 360 controller, {config.Pad.Mode}" +
+                  (config.Pad.ToggleChord ? $"; hold Back+Start {config.Pad.ToggleHoldMs} ms to toggle" : "") +
+                  (config.Pad.ForwardRumble ? "; game rumble forwarded" : "");
+        }
+
         BridgeRunner runner;
         try
         {
-            runner = new BridgeRunner(config, backend, feeder);
+            runner = new BridgeRunner(config, backend, feeder, pad);
         }
         catch (InvalidOperationException ex)
         {
+            pad?.Dispose();
             Console.Error.WriteLine(ex.Message);
             return 1;
         }
@@ -223,6 +242,7 @@ int Run()
             Console.WriteLine($"Wheel:  {backend.Name} - {backend.Description}");
             Console.WriteLine($"vJoy:   device {feeder.DeviceId}, {feeder.ButtonCount} buttons, " +
                               $"force feedback {(feeder.HasFfb ? "enabled" : "DISABLED")}");
+            Console.WriteLine($"Pad:    {padStatus}");
             Console.WriteLine($"Input:  button debounce {(config.Input.ButtonDebounceMs > 0 ? config.Input.ButtonDebounceMs + " ms" : "off")}");
             Console.WriteLine($"Axes:   steering {config.SteeringAxis}, throttle {config.ThrottleAxis}, " +
                               $"brake {config.BrakeAxis}" +
@@ -252,6 +272,7 @@ int Run()
 
             runner.Run(cancellation.Token);
         }
+        pad?.Dispose();
     }
 
     Console.WriteLine();
