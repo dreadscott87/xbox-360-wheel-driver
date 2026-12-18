@@ -351,7 +351,7 @@ public sealed class BridgeRunner : IDisposable
         string force = Meter(status.Torque);
 
         Console.Write($"\rsteer {bar} {report.SteeringNormalized,6:+0.00;-0.00} | " +
-                      $"thr {report.Accelerator,3} brk {report.Brake,3} | " +
+                      $"thr {report.Accelerator,3} brk {report.Brake,3} btn {_buttons.State:X4} | " +
                       $"force {force} {status.Torque,6:+0.00;-0.00} | " +
                       (_backend is RawBackend { EffectOutput: { } fx } raw
                           ? $"mm {fx.LastMagnitude,4} " +
