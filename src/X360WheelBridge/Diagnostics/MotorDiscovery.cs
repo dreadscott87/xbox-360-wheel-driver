@@ -32,6 +32,15 @@ public sealed class ForceCandidate
     public double SignedDeflection { get; set; }
 
     public bool UserFeltIt { get; set; }
+
+    /// <summary>
+    /// New input reports received while this was applied. The wheel only
+    /// reports changes, so zero means nothing on it moved at all.
+    /// </summary>
+    public int FreshReports { get; set; }
+
+    /// <summary>The wheel disconnected during this candidate; the result is void.</summary>
+    public bool Lost { get; set; }
 }
 
 /// <summary>
@@ -82,9 +91,12 @@ public static class MotorDiscovery
         Console.Write("Press Enter to begin, or Ctrl+C to back out: ");
         Console.ReadLine();
 
-        if (!backend.TryRead(out _))
+        // The wheel only reports changes, so a hands-off wheel may not have
+        // sent anything yet. Get a real position before measuring anything:
+        // assuming 0 would make every later reading a fake deflection.
+        if (!WheelState.WaitForReport(backend, out _, timeoutMs: 30000, prompt: true))
         {
-            Console.WriteLine("The wheel is not reporting. Is it switched on and bound to the receiver?");
+            Console.WriteLine("No report from the wheel. Is it switched on and bound to the receiver?");
             return 1;
         }
 
@@ -105,7 +117,12 @@ public static class MotorDiscovery
         {
             Console.Write($"  {candidate.Label,-46} ");
             Measure(backend, candidate, baseline);
-            Console.Write($"deflection {candidate.Deflection:0.000} ");
+            if (candidate.Lost)
+            {
+                Console.WriteLine("wheel disconnected - stopping here, results so far are kept.");
+                break;
+            }
+            Console.Write($"deflection {candidate.Deflection:0.000} ({candidate.FreshReports} reports) ");
 
             if (candidate.Deflection > threshold)
                 Console.Write(candidate.SignedDeflection > 0 ? "-> moved RIGHT" : "-> moved LEFT");
@@ -134,9 +151,14 @@ public static class MotorDiscovery
 
     private static (double Centre, double Noise) MeasureBaseline(IWheelBackend backend)
     {
-        var samples = Sample(backend, BaselineMs);
+        // Seeded from the last report (Run waited for one), and held while the
+        // wheel is silent, so an idle wheel gives its true resting position.
+        var (samples, _, _) = Sample(backend, BaselineMs);
         if (samples.Count == 0)
-            return (0, 0.01);
+        {
+            backend.TryRead(out var last);
+            return (last.SteeringNormalized, 0.002);
+        }
 
         double mean = samples.Average();
         double noise = samples.Max(v => Math.Abs(v - mean));
@@ -147,12 +169,14 @@ public static class MotorDiscovery
     {
         Apply(backend, candidate);
 
-        var samples = Sample(backend, HoldMs);
+        var (samples, fresh, lost) = Sample(backend, HoldMs);
 
         Release(backend, candidate);
-        Sample(backend, SettleMs);
+        var settle = Sample(backend, SettleMs);
 
-        if (samples.Count == 0)
+        candidate.FreshReports = fresh;
+        candidate.Lost = lost || settle.Lost;
+        if (candidate.Lost || samples.Count == 0)
             return;
 
         double signed = 0;
@@ -182,17 +206,36 @@ public static class MotorDiscovery
         backend.StopForce();
     }
 
-    private static List<double> Sample(IWheelBackend backend, double durationMs)
+    /// <summary>
+    /// Samples the wheel's position for a while. Between reports the last
+    /// reported position is held: the wheel only reports changes, so silence
+    /// means it has not moved. Lost is set if the wheel disconnected.
+    /// </summary>
+    private static (List<double> Samples, int Fresh, bool Lost) Sample(IWheelBackend backend, double durationMs)
     {
         var samples = new List<double>();
+        int fresh = 0;
+        bool lost = false;
+        uint? sequence = backend.TryRead(out var first) ? first.Sequence : null;
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed.TotalMilliseconds < durationMs)
         {
             if (backend.TryRead(out var report))
+            {
                 samples.Add(report.SteeringNormalized);
+                if (report.Sequence != sequence)
+                {
+                    if (sequence is not null) fresh++;
+                    sequence = report.Sequence;
+                }
+            }
+            else if (backend.LinkState == WheelLinkState.Disconnected)
+            {
+                lost = true;
+            }
             Thread.Sleep(4);
         }
-        return samples;
+        return (samples, fresh, lost);
     }
 
     // -----------------------------------------------------------------------
@@ -304,6 +347,8 @@ public static class MotorDiscovery
                     c.Deflection,
                     c.SignedDeflection,
                     c.UserFeltIt,
+                    c.FreshReports,
+                    c.Lost,
                 }),
             };
 

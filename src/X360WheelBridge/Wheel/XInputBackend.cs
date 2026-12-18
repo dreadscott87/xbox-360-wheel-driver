@@ -25,6 +25,10 @@ public sealed class XInputBackend : IWheelBackend
     public string Name => "XInput";
     public string Description { get; }
     public bool IsConnected => _connected;
+
+    // XInput always returns the full current state, so connected means known.
+    public WheelLinkState LinkState =>
+        XInput.TryGetState(_userIndex, out _) ? WheelLinkState.Reporting : WheelLinkState.Disconnected;
     public bool SupportsRawOutput => false;
     public int UserIndex => _userIndex;
 

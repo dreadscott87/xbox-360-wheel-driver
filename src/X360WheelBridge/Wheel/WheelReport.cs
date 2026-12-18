@@ -40,10 +40,19 @@ public interface IWheelBackend : IDisposable
 
     bool IsConnected { get; }
 
+    /// <summary>Whether the wheel is there and whether its state is known.</summary>
+    WheelLinkState LinkState { get; }
+
     /// <summary>True if this backend can send arbitrary output packets.</summary>
     bool SupportsRawOutput { get; }
 
-    /// <summary>Latest sample. False if the wheel is not currently reporting.</summary>
+    /// <summary>
+    /// Last known state of the controls. The wheel sends a report only when
+    /// something changes, so an idle wheel keeps returning its last report
+    /// (same <see cref="WheelReport.Sequence"/>); that is "unchanged", not
+    /// "missing". False only before the first report since opening, or after
+    /// the wheel has disconnected.
+    /// </summary>
     bool TryRead(out WheelReport report);
 
     /// <summary>
@@ -63,4 +72,20 @@ public interface IWheelBackend : IDisposable
 
     /// <summary>Drops all force output.</summary>
     void StopForce();
+}
+
+/// <summary>What is known about the wheel's link.</summary>
+public enum WheelLinkState
+{
+    /// <summary>No report yet and no presence information.</summary>
+    Unknown,
+
+    /// <summary>The receiver says the pad is bound, but it has not sent a report yet (it is idle).</summary>
+    AwaitingReport,
+
+    /// <summary>At least one report has arrived; the last one is the current state.</summary>
+    Reporting,
+
+    /// <summary>The wheel is not connected.</summary>
+    Disconnected,
 }

@@ -231,9 +231,15 @@ That is the expected outcome, and the point at which raw mode earns its keep.
    GUID (re-run the script above).
 3. `.\x360wheel.exe monitor --backend Raw` — confirm input still works. If it
    does, the raw protocol decode is correct and the output side can be trusted
-   to reach the wheel.
+   to reach the wheel. The wheel only reports changes, so when you let go the
+   line freezes with "(no change Ns)" — that is normal. Any status packets
+   that are not input reports are printed once each as "non-input packet";
+   `--verbose` prints every packet. Note them in your results.
 4. `.\x360wheel.exe discover --backend Raw` — the unused bytes of the rumble
-   packet get swept here, which XInput cannot reach.
+   packet get swept here, which XInput cannot reach. It asks you to tap the
+   brake once first, so it has the real resting position. Each candidate shows
+   how many new reports arrived while it was applied: `0 reports` means nothing
+   on the wheel moved at all.
 5. `.\x360wheel.exe discover --backend Raw --deep --interactive` — undocumented
    command bytes as well. Slowest, but a genuine candidate: if the force motor
    was addressed separately from the rumble weights, a distinct wire command is

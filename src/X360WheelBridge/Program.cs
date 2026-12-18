@@ -79,7 +79,7 @@ switch (command.ToLowerInvariant())
         return WriteDefaultConfig(configOption ?? AppConfig.DefaultPath);
 
     case "monitor":
-        return WithBackend(backend => Commands.Monitor(backend, cancellation.Token));
+        return WithBackend(backend => Commands.Monitor(backend, cancellation.Token, verboseFlag));
 
     case "discover":
         return WithBackend(backend => MotorDiscovery.Run(config, backend, deepFlag, interactiveFlag));
@@ -264,7 +264,8 @@ void PrintUsage()
         Options:
           --config <path>    Config file to use.
           --backend <kind>   XInput, Raw or Auto - overrides the config file.
-          --verbose          Log every force feedback packet the game sends.
+          --verbose          Log every force feedback packet the game sends;
+                             monitor (raw): print every USB packet received.
           --deep             discover: also try undocumented command bytes.
           --interactive      discover: ask after each candidate whether you felt it.
           --right            characterize: sweep the right channel instead of the left.

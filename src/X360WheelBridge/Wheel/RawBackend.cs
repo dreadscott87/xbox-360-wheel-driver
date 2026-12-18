@@ -43,8 +43,20 @@ public sealed class RawBackend : IWheelBackend
 
     private volatile bool _running = true;
     private WheelReport _latest;
-    private bool _padPresent;
     private uint _sequence;
+
+    // What the receiver last said about the pad, and whether a real input
+    // report has arrived since. The wheel only sends a report when something
+    // changes, so an idle wheel is silent: silence means "unchanged", never
+    // "zero". Only a presence packet saying the pad is gone means disconnected.
+    private enum Presence { Unknown, Present, Absent }
+    private volatile Presence _presence = Presence.Unknown;
+    private volatile bool _hasReport;
+    private long _lastReportTicks;
+
+    // Non-report packets seen, for monitor's diagnostics.
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _otherPackets = new();
+    private readonly HashSet<string> _otherSeen = new();
 
     private RawBackend(SafeFileHandle device, IntPtr rootInterface, IntPtr iface,
         byte inPipe, byte outPipe, string description, FfbConfig ffb)
@@ -61,11 +73,54 @@ public sealed class RawBackend : IWheelBackend
 
         _reader = new Thread(ReadLoop) { IsBackground = true, Name = "x360wheel-usb-reader" };
         _reader.Start();
+
+        // Ask the receiver whether a pad is bound to this slot, so a wheel that
+        // is connected but idle is not mistaken for one that is absent.
+        RequestPresence();
     }
 
     public string Name => "Raw (WinUSB)";
     public string Description { get; }
-    public bool IsConnected => _padPresent;
+    public bool IsConnected => _presence != Presence.Absent && (_hasReport || _presence == Presence.Present);
+
+    public WheelLinkState LinkState =>
+        _presence == Presence.Absent ? WheelLinkState.Disconnected
+        : _hasReport ? WheelLinkState.Reporting
+        : _presence == Presence.Present ? WheelLinkState.AwaitingReport
+        : WheelLinkState.Unknown;
+
+    public TimeSpan? SinceLastReport =>
+        _hasReport ? System.Diagnostics.Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastReportTicks)) : null;
+
+    /// <summary>
+    /// If set, called from the reader thread with every packet received, as
+    /// hex. For monitor --verbose.
+    /// </summary>
+    public Action<string>? PacketTap { get; set; }
+
+    /// <summary>
+    /// Distinct non-report packets received since the last call (first 12
+    /// bytes, hex), for diagnostics. Each distinct packet is returned once.
+    /// </summary>
+    public List<string> DrainOtherPackets()
+    {
+        var list = new List<string>();
+        while (_otherPackets.TryDequeue(out string? hex))
+            list.Add(hex);
+        return list;
+    }
+
+    /// <summary>
+    /// Presence inquiry, as the Linux xpad driver sends when it starts a
+    /// wireless pad (xpad_inquiry_pad_presence): 08 00 0F C0 then zeros. The
+    /// receiver answers with a presence packet for this slot. Note this is
+    /// NOT the 00 00 08 LED / power-off family; it starts with 0x08.
+    /// </summary>
+    public void RequestPresence()
+    {
+        try { SendRawPacket(new byte[] { 0x08, 0x00, 0x0F, 0xC0, 0, 0, 0, 0, 0, 0, 0, 0 }); }
+        catch { /* best effort: a missing answer only leaves presence Unknown */ }
+    }
     public bool SupportsRawOutput => true;
 
     /// <summary>Force packet currently in use, for display.</summary>
@@ -254,7 +309,10 @@ public sealed class RawBackend : IWheelBackend
                 continue;
             }
             if (transferred >= 2)
+            {
+                PacketTap?.Invoke(Convert.ToHexString(buffer, 0, transferred));
                 ProcessPacket(buffer.AsSpan(0, transferred));
+            }
         }
     }
 
@@ -262,22 +320,37 @@ public sealed class RawBackend : IWheelBackend
     /// Decodes one receiver packet.
     /// Byte 0 bit 3 flags a presence change, byte 1 bit 7 is "controller
     /// present", byte 1 == 0x01 marks a pad data packet whose gamepad report
-    /// starts at byte 4.
+    /// starts at byte 4 (type 0x00, then its length).
     /// </summary>
     private void ProcessPacket(ReadOnlySpan<byte> d)
     {
         if ((d[0] & 0x08) != 0)
-            _padPresent = (d[1] & 0x80) != 0;
+        {
+            if ((d[1] & 0x80) != 0)
+            {
+                _presence = Presence.Present;
+            }
+            else
+            {
+                // A real disconnect: the held position is stale from here on,
+                // and a reconnected wheel may be anywhere.
+                _presence = Presence.Absent;
+                _hasReport = false;
+            }
+        }
 
-        if (d[1] != 0x01 || d.Length < 18)
+        // Only a complete input report counts: type 0x00 and a length that
+        // covers the steering field (bytes 6-7). Anything else - status,
+        // battery, link or acknowledgement packets - must not be decoded as
+        // controls, or its zero bytes would read as "steering centred, pedals
+        // up".
+        if (d[1] != 0x01 || d.Length < 18 || d[4] != 0x00 || d[5] < 8)
+        {
+            NoteOther(d);
             return;
+        }
 
         var p = d[4..];
-        if (p[0] != 0x00)
-            return;
-
-        _padPresent = true;
-
         var report = new WheelReport
         {
             // The two button bytes use the same bit order as XInput, low byte
@@ -286,18 +359,38 @@ public sealed class RawBackend : IWheelBackend
             Brake = p[4],
             Accelerator = p[5],
             Steering = (short)(p[6] | (p[7] << 8)),
-            Sequence = ++_sequence,
         };
 
         lock (_stateGate)
+        {
+            report.Sequence = ++_sequence;
             _latest = report;
+        }
+        Interlocked.Exchange(ref _lastReportTicks, System.Diagnostics.Stopwatch.GetTimestamp());
+        _hasReport = true;
+        _presence = Presence.Present;
     }
 
+    private void NoteOther(ReadOnlySpan<byte> d)
+    {
+        string hex = Convert.ToHexString(d[..Math.Min(d.Length, 12)]);
+        lock (_otherSeen)
+        {
+            if (_otherSeen.Count < 256 && _otherSeen.Add(hex))
+                _otherPackets.Enqueue(hex);
+        }
+    }
+
+    /// <summary>
+    /// The last input report the wheel sent. The wheel only reports changes,
+    /// so this stays valid while it is idle. False before the first report
+    /// since opening, and after the receiver says the pad has gone.
+    /// </summary>
     public bool TryRead(out WheelReport report)
     {
         lock (_stateGate)
             report = _latest;
-        return _padPresent;
+        return _hasReport && _presence != Presence.Absent;
     }
 
     public void SetForce(double torque)

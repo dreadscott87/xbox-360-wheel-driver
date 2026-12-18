@@ -29,6 +29,12 @@ public sealed class BridgeRunner : IDisposable
     private double _lastPosition;
     private double _lastVelocity;
     private double _lastMotionMs;
+    private uint _lastMotionSequence;
+
+    // The wheel only sends a report when something changes, so a silent wheel
+    // is a stationary one. After this long without a report, velocity decays
+    // to zero instead of holding the last moving value.
+    private const double StationaryAfterMs = 60;
     private double _nextFfbMs;
     private long _frames;
 
@@ -86,7 +92,7 @@ public sealed class BridgeRunner : IDisposable
                 if (!wasConnected)
                 {
                     Console.WriteLine();
-                    Console.WriteLine("Wheel reconnected.");
+                    Console.WriteLine("Wheel reporting.");
                     wasConnected = true;
                 }
 
@@ -104,8 +110,12 @@ public sealed class BridgeRunner : IDisposable
             {
                 wasConnected = false;
                 Console.WriteLine();
-                Console.WriteLine("Wheel disconnected - waiting for it to come back.");
+                Console.WriteLine(_backend.LinkState == WheelLinkState.Disconnected
+                    ? "Wheel disconnected - waiting for it to come back."
+                    : "Waiting for the wheel's first report - it only reports changes, so tap a pedal.");
                 _engine.ResetAll();
+                _lastMotionMs = 0;
+                _lastVelocity = 0;
             }
 
             _frames++;
@@ -196,27 +206,48 @@ public sealed class BridgeRunner : IDisposable
     /// Differentiates the steering position so spring, damper, inertia and
     /// friction effects have something to work against.
     /// </summary>
+    /// <remarks>
+    /// Reports arrive only when a control changes, so the position held
+    /// between reports is the real position, not a gap. Velocity is taken
+    /// between consecutive reports (by sequence number, over the real time
+    /// between them) rather than per FFB tick, which would read a held value
+    /// as "stopped" and the next report as a spike.
+    /// </remarks>
     private WheelMotion Motion(in WheelReport report, double nowMs)
     {
         double position = report.SteeringNormalized;
-        double dt = (nowMs - _lastMotionMs) / 1000.0;
-
         double velocity = _lastVelocity;
         double acceleration = 0;
 
-        if (_lastMotionMs > 0 && dt > 1e-4)
+        if (_lastMotionMs <= 0)
         {
-            velocity = (position - _lastPosition) / dt;
-            acceleration = (velocity - _lastVelocity) / dt;
+            velocity = 0;
+            _lastPosition = position;
+            _lastMotionSequence = report.Sequence;
+            _lastMotionMs = nowMs;
+        }
+        else if (report.Sequence != _lastMotionSequence)
+        {
+            double dt = (nowMs - _lastMotionMs) / 1000.0;
+            if (dt > 1e-4)
+            {
+                velocity = (position - _lastPosition) / dt;
+                acceleration = (velocity - _lastVelocity) / dt;
 
-            // The position is quantised, so raw differences are noisy; a light
-            // filter keeps damper and inertia from chattering.
-            velocity = AxisShaping.Smooth(_lastVelocity, velocity, 0.6);
+                // The position is quantised, so raw differences are noisy; a light
+                // filter keeps damper and inertia from chattering.
+                velocity = AxisShaping.Smooth(_lastVelocity, velocity, 0.6);
+            }
+            _lastPosition = position;
+            _lastMotionSequence = report.Sequence;
+            _lastMotionMs = nowMs;
+        }
+        else if (nowMs - _lastMotionMs > StationaryAfterMs)
+        {
+            velocity = AxisShaping.Smooth(_lastVelocity, 0, 0.6);
         }
 
-        _lastPosition = position;
         _lastVelocity = velocity;
-        _lastMotionMs = nowMs;
 
         return new WheelMotion { Position = position, Velocity = velocity, Acceleration = acceleration };
     }

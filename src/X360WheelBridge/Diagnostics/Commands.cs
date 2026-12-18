@@ -184,28 +184,61 @@ public static class Commands
     // -----------------------------------------------------------------------
 
     /// <summary>Prints live wheel input until interrupted.</summary>
-    public static int Monitor(IWheelBackend backend, CancellationToken token)
+    /// <remarks>
+    /// The wheel only sends a report when a control changes, so an idle wheel
+    /// shows its last known state marked "(no change)", not as missing.
+    /// </remarks>
+    public static int Monitor(IWheelBackend backend, CancellationToken token, bool verbose = false)
     {
         Console.WriteLine($"Reading from {backend.Name} - {backend.Description}");
         Console.WriteLine("Turn the wheel and press the pedals and buttons. Ctrl+C to stop.");
+        if (backend is RawBackend && !verbose)
+            Console.WriteLine("(--verbose prints every USB packet as it arrives.)");
         Console.WriteLine();
+
+        var raw = backend as RawBackend;
+        if (raw is not null && verbose)
+            raw.PacketTap = hex => Console.WriteLine($"\n  {DateTime.Now:HH:mm:ss.fff} IN {hex}");
+
+        uint lastSequence = 0;
+        var sinceChange = Stopwatch.StartNew();
+        const int blank = 100;
 
         while (!token.IsCancellationRequested)
         {
+            if (raw is not null && !verbose)
+            {
+                foreach (string hex in raw.DrainOtherPackets())
+                    Console.WriteLine($"\r{("non-input packet: " + hex),-blank}");
+            }
+
+            string line;
             if (backend.TryRead(out var report))
             {
+                if (report.Sequence != lastSequence)
+                {
+                    lastSequence = report.Sequence;
+                    sinceChange.Restart();
+                }
+                string idle = sinceChange.ElapsedMilliseconds > 250
+                    ? $"(no change {sinceChange.Elapsed.TotalSeconds:0}s)"
+                    : "";
                 string buttons = DescribeButtons(report);
-                Console.Write($"\rsteer {report.Steering,7} ({report.SteeringNormalized,6:+0.00;-0.00})  " +
-                              $"accel {report.Accelerator,3}  brake {report.Brake,3}  " +
-                              $"buttons: {buttons,-40}");
+                line = $"steer {report.Steering,7} ({report.SteeringNormalized,6:+0.00;-0.00})  " +
+                       $"accel {report.Accelerator,3}  brake {report.Brake,3}  " +
+                       $"buttons: {buttons,-24} {idle}";
             }
             else
             {
-                Console.Write("\rwheel not reporting                                                        ");
+                line = WheelState.Describe(backend.LinkState);
             }
+
+            Console.Write($"\r{line,-blank}");
             Thread.Sleep(16);
         }
 
+        if (raw is not null)
+            raw.PacketTap = null;
         Console.WriteLine();
         return 0;
     }
@@ -226,23 +259,50 @@ public static class Commands
         if (backend is RawBackend raw)
             Console.WriteLine($"Packet template: {raw.ForcePacketDescription}");
 
+        // The wheel only reports changes: take the starting position from the
+        // last report (waiting briefly for one), and hold it while it is silent.
+        bool known = WheelState.WaitForReport(backend, out var initial, timeoutMs: 500, prompt: false);
+        double start = known ? initial.SteeringNormalized : double.NaN;
+        uint sequence = initial.Sequence;
+        if (!known)
+            Console.WriteLine("Starting position unknown: the wheel has not reported yet (tap a pedal first for a measurement).");
+
         backend.SetForceChannels(left, right);
 
         var clock = Stopwatch.StartNew();
-        double start = double.NaN, extreme = 0;
+        double extreme = 0;
+        int fresh = 0;
+        bool lost = false;
         while (clock.ElapsedMilliseconds < durationMs)
         {
             if (backend.TryRead(out var report))
             {
-                if (double.IsNaN(start)) start = report.SteeringNormalized;
-                double delta = report.SteeringNormalized - start;
-                if (Math.Abs(delta) > Math.Abs(extreme)) extreme = delta;
+                if (report.Sequence != sequence)
+                {
+                    fresh++;
+                    sequence = report.Sequence;
+                }
+                if (!double.IsNaN(start))
+                {
+                    double delta = report.SteeringNormalized - start;
+                    if (Math.Abs(delta) > Math.Abs(extreme)) extreme = delta;
+                }
+            }
+            else if (backend.LinkState == WheelLinkState.Disconnected)
+            {
+                lost = true;
             }
             Thread.Sleep(5);
         }
 
         backend.StopForce();
-        Console.WriteLine($"Largest steering movement while applied: {extreme:+0.000;-0.000} of full lock.");
+        if (lost)
+            Console.WriteLine("The wheel disconnected while the force was applied.");
+        if (double.IsNaN(start))
+            Console.WriteLine($"Steering movement: not measurable without a starting position ({fresh} reports arrived while applied).");
+        else
+            Console.WriteLine($"Largest steering movement while applied: {extreme:+0.000;-0.000} of full lock " +
+                              $"({fresh} new reports; none means nothing on the wheel moved).");
         return 0;
     }
 
@@ -260,9 +320,9 @@ public static class Commands
         Console.Write("Press Enter to start: ");
         Console.ReadLine();
 
-        if (!backend.TryRead(out var initial))
+        if (!WheelState.WaitForReport(backend, out var initial, timeoutMs: 30000, prompt: true))
         {
-            Console.WriteLine("The wheel is not reporting.");
+            Console.WriteLine("No report from the wheel. Is it switched on and bound to the receiver?");
             return 1;
         }
 

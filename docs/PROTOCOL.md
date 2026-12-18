@@ -18,6 +18,9 @@ The receiver is the only practical way to reach the wheel; see
 - **[pni]** — from
   [Parts Not Included's wired controller writeup](https://www.partsnotincluded.com/understanding-the-xbox-360-wired-controllers-usb-data/).
 - **[msdn]** — Microsoft documentation.
+- **[hw]** — observed on this project's own hardware (WRW wheel on a clone
+  `0x0291` receiver, raw WinUSB mode). One unit, so solid for this setup but
+  not proven general.
 - **[unverified]** — inferred or community-reported, not confirmed here.
 
 ---
@@ -93,7 +96,21 @@ packet). This is the same layout the wired controller uses. **[xpad]**
 | 12 | 2 | Right stick Y, signed 16-bit little-endian |
 
 A report whose byte 0 is not `0x00` is not an input report and must be
-discarded.
+discarded. The bridge also discards a report whose length byte is under 8 (too
+short to hold the steering field), so a short status packet can never be read
+as "steering centred, pedals up" **[unverified]** — a defensive filter, not a
+documented rule.
+
+### 2.2.1 Reports are sent only on change
+
+Over the receiver, the wheel sends an input report only when a control changes.
+A wheel left alone is silent, possibly for minutes, and its last report remains
+its current state **[hw]**. Silence therefore means "unchanged", never "zero"
+or "gone": anything that samples the position must hold the last report. The
+only reliable disconnect signal is a presence packet with bit 7 of byte 1 clear
+(section 2.1). After opening, nothing is known until the first report; tapping
+a pedal makes the wheel send a full report, steering included, without turning
+the wheel.
 
 ### 2.3 Button bits
 
@@ -182,6 +199,19 @@ prefix with the LED command, which is why the discovery sweep in
 [`MotorDiscovery.cs`](../src/X360WheelBridge/Diagnostics/MotorDiscovery.cs)
 leaves that command family alone — a stray probe there would switch the wheel
 off mid-run.
+
+### 3.4 Presence inquiry
+
+```
+ 08 00 0F C0 00 00 00 00 00 00 00 00
+```
+
+**[xpad]** (`xpad_inquiry_pad_presence`, sent when a wireless pad's input is
+started). Asks the receiver to report whether a pad is bound to this slot; the
+answer is a presence packet (section 2.1). It does not make the pad send its
+input state — there is no known way to poll for that. Raw mode sends it once on
+open so a connected-but-idle wheel is not mistaken for an absent one. It starts
+with `0x08`, so it is **not** in the `00 00 08` LED / power-off family.
 
 ---
 
