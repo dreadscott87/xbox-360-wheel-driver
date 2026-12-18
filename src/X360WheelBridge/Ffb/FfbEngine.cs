@@ -150,35 +150,83 @@ public sealed class FfbEngine
 
     private void SetEffect(IntPtr packet)
     {
-        if (VJoy.Ffb_h_Eff_Report(packet, out var r) != VJoy.FfbOk)
+        if (VJoy.Ffb_h_Eff_Report(packet, out var r) == VJoy.FfbOk)
+            ApplyEffectReport(r);
+    }
+
+    /// <summary>
+    /// A full effect report. Overwrites everything, including anything
+    /// inferred by <see cref="InferType"/>.
+    /// </summary>
+    internal void ApplyEffectReport(in FfbEffReport r)
+    {
+        lock (_gate)
+        {
+            var e = Effect(r.EffectBlockIndex);
+            if (e is null) return;
+
+            e.Allocated = true;
+            e.Inferred = false;
+            e.Type = r.EffectType;
+            e.DurationMs = r.Duration == 0xFFFF ? -1 : r.Duration;
+            e.Gain = r.Gain / 255.0;
+            e.Polar = r.Polar != 0;
+            e.Direction = PolarDirection(r.Direction);
+            e.DirX = CartesianSign(r.Direction);
+            e.DirY = CartesianSign(r.DirY);
+
+            Verbose($"ffb: effect {r.EffectBlockIndex} = {r.EffectType}, " +
+                    $"dur={(e.DurationMs < 0 ? "inf" : e.DurationMs + "ms")}, " +
+                    $"gain={r.Gain}, dir={(e.Polar ? $"polar {r.Direction}" : $"cart {e.DirX},{e.DirY}")}");
+        }
+    }
+
+    /// <summary>
+    /// A parameter report for an effect the engine never saw created: the
+    /// bridge was restarted while the game kept running, and the game does
+    /// not re-upload its effects (seen with Assetto Corsa EVO: only "start
+    /// effect 2" and constant updates arrive). Adopt the type the report
+    /// implies, with defaults that act on the steering axis: gain 255,
+    /// infinite duration, direction east (+X; AC EVO uses polar 8191 = east).
+    /// A later real effect report overwrites all of it.
+    /// </summary>
+    private void InferType(FfbEffectState e, int index, FfbEffectType type)
+    {
+        if (e.Type != FfbEffectType.None)
             return;
-        var e = Effect(r.EffectBlockIndex);
-        if (e is null) return;
-
+        e.Type = type;
         e.Allocated = true;
-        e.Type = r.EffectType;
-        e.DurationMs = r.Duration == 0xFFFF ? -1 : r.Duration;
-        e.Gain = r.Gain / 255.0;
-        e.Polar = r.Polar != 0;
-        e.Direction = PolarDirection(r.Direction);
-        e.DirX = CartesianSign(r.Direction);
-        e.DirY = CartesianSign(r.DirY);
-
-        Verbose($"ffb: effect {r.EffectBlockIndex} = {r.EffectType}, " +
-                $"dur={(e.DurationMs < 0 ? "inf" : e.DurationMs + "ms")}, " +
-                $"gain={r.Gain}, dir={(e.Polar ? $"polar {r.Direction}" : $"cart {e.DirX},{e.DirY}")}");
+        e.Inferred = true;
+        e.Gain = 1.0;
+        e.DurationMs = -1;
+        e.Polar = true;
+        e.Direction = 0x40;   // east
+        e.DirX = 127;
+        e.DirY = 0;
+        // In DirectInput's usual download order the parameter blocks can come
+        // just before the effect report, so this can also show briefly for a
+        // normal upload; the effect report then replaces it.
+        Verbose($"ffb: effect {index} inferred as {type} (game did not re-upload it)");
     }
 
     private void SetConstantForce(IntPtr packet)
     {
-        if (VJoy.Ffb_h_Eff_Constant(packet, out var c) != VJoy.FfbOk)
-            return;
-        var e = Effect(c.EffectBlockIndex);
-        if (e is null) return;
-        e.Allocated = true;
-        e.ConstantMagnitude = Math.Clamp(S16(c.Magnitude) / 10000.0, -1.0, 1.0);
-        if (_constantLogCount++ % 50 == 0)
-            Verbose($"ffb: constant {c.EffectBlockIndex} raw magnitude {c.Magnitude} -> {S16(c.Magnitude)}");
+        if (VJoy.Ffb_h_Eff_Constant(packet, out var c) == VJoy.FfbOk)
+            ApplyConstant(c);
+    }
+
+    internal void ApplyConstant(in FfbEffConstant c)
+    {
+        lock (_gate)
+        {
+            var e = Effect(c.EffectBlockIndex);
+            if (e is null) return;
+            InferType(e, c.EffectBlockIndex, FfbEffectType.Constant);
+            e.Allocated = true;
+            e.ConstantMagnitude = Math.Clamp(S16(c.Magnitude) / 10000.0, -1.0, 1.0);
+            if (_constantLogCount++ % 50 == 0)
+                Verbose($"ffb: constant {c.EffectBlockIndex} raw magnitude {c.Magnitude} -> {S16(c.Magnitude)}");
+        }
     }
 
     private int _constantLogCount;
@@ -206,94 +254,145 @@ public sealed class FfbEngine
 
     private void SetRampForce(IntPtr packet)
     {
-        if (VJoy.Ffb_h_Eff_Ramp(packet, out var r) != VJoy.FfbOk)
-            return;
-        var e = Effect(r.EffectBlockIndex);
-        if (e is null) return;
-        e.Allocated = true;
-        e.RampStart = Math.Clamp(S16(r.Start) / 10000.0, -1.0, 1.0);
-        e.RampEnd = Math.Clamp(S16(r.End) / 10000.0, -1.0, 1.0);
+        if (VJoy.Ffb_h_Eff_Ramp(packet, out var r) == VJoy.FfbOk)
+            ApplyRamp(r);
+    }
+
+    internal void ApplyRamp(in FfbEffRamp r)
+    {
+        lock (_gate)
+        {
+            var e = Effect(r.EffectBlockIndex);
+            if (e is null) return;
+            InferType(e, r.EffectBlockIndex, FfbEffectType.Ramp);
+            e.Allocated = true;
+            e.RampStart = Math.Clamp(S16(r.Start) / 10000.0, -1.0, 1.0);
+            e.RampEnd = Math.Clamp(S16(r.End) / 10000.0, -1.0, 1.0);
+        }
     }
 
     private void SetPeriodic(IntPtr packet)
     {
-        if (VJoy.Ffb_h_Eff_Period(packet, out var p) != VJoy.FfbOk)
-            return;
-        var e = Effect(p.EffectBlockIndex);
-        if (e is null) return;
-        e.Allocated = true;
-        e.PeriodicMagnitude = Math.Clamp(p.Magnitude / 10000.0, 0.0, 1.0);
-        e.PeriodicOffset = Math.Clamp(S16(p.Offset) / 10000.0, -1.0, 1.0);
-        e.PeriodicPhaseDeg = (p.Phase % 36000) / 100.0;
-        // A zero period would divide by zero below; treat it as the shortest
-        // period the output rate can express.
-        e.PeriodicPeriodMs = p.Period == 0 ? 10.0 : p.Period;
+        if (VJoy.Ffb_h_Eff_Period(packet, out var p) == VJoy.FfbOk)
+            ApplyPeriodic(p);
+    }
+
+    internal void ApplyPeriodic(in FfbEffPeriod p)
+    {
+        lock (_gate)
+        {
+            var e = Effect(p.EffectBlockIndex);
+            if (e is null) return;
+            // The real waveform is unknown; sine is the placeholder.
+            InferType(e, p.EffectBlockIndex, FfbEffectType.Sine);
+            e.Allocated = true;
+            e.PeriodicMagnitude = Math.Clamp(p.Magnitude / 10000.0, 0.0, 1.0);
+            e.PeriodicOffset = Math.Clamp(S16(p.Offset) / 10000.0, -1.0, 1.0);
+            e.PeriodicPhaseDeg = (p.Phase % 36000) / 100.0;
+            // A zero period would divide by zero below; treat it as the shortest
+            // period the output rate can express.
+            e.PeriodicPeriodMs = p.Period == 0 ? 10.0 : p.Period;
+        }
     }
 
     private void SetCondition(IntPtr packet)
     {
-        if (VJoy.Ffb_h_Eff_Cond(packet, out var c) != VJoy.FfbOk)
-            return;
-        var e = Effect(c.EffectBlockIndex);
-        if (e is null) return;
+        if (VJoy.Ffb_h_Eff_Cond(packet, out var c) == VJoy.FfbOk)
+            ApplyCondition(c);
+    }
 
-        // The wheel is a single-axis device. Take the X block, and accept a Y
-        // block only if the game never sent an X one (some titles send only the
-        // axis they consider "steering").
-        bool isY = c.IsY != 0;
-        if (isY && e.HasCondition)
-            return;
+    internal void ApplyCondition(in FfbEffCond c)
+    {
+        lock (_gate)
+        {
+            var e = Effect(c.EffectBlockIndex);
+            if (e is null) return;
+            // Spring, damper, inertia and friction share this report; which one
+            // it was is unknown, so spring is the placeholder.
+            InferType(e, c.EffectBlockIndex, FfbEffectType.Spring);
 
-        e.Allocated = true;
-        e.HasCondition = true;
-        e.CenterOffset = Math.Clamp(S16(c.CenterPointOffset) / 10000.0, -1.0, 1.0);
-        e.PosCoeff = Math.Clamp(S16(c.PosCoeff) / 10000.0, -1.0, 1.0);
-        e.NegCoeff = Math.Clamp(S16(c.NegCoeff) / 10000.0, -1.0, 1.0);
-        e.PosSaturation = Math.Clamp(c.PosSatur / 10000.0, 0.0, 1.0);
-        e.NegSaturation = Math.Clamp(c.NegSatur / 10000.0, 0.0, 1.0);
-        e.DeadBand = Math.Clamp(c.DeadBand / 10000.0, 0.0, 1.0);
+            // The wheel is a single-axis device. Take the X block, and accept a Y
+            // block only if the game never sent an X one (some titles send only the
+            // axis they consider "steering").
+            bool isY = c.IsY != 0;
+            if (isY && e.HasCondition)
+                return;
+
+            e.Allocated = true;
+            e.HasCondition = true;
+            e.CenterOffset = Math.Clamp(S16(c.CenterPointOffset) / 10000.0, -1.0, 1.0);
+            e.PosCoeff = Math.Clamp(S16(c.PosCoeff) / 10000.0, -1.0, 1.0);
+            e.NegCoeff = Math.Clamp(S16(c.NegCoeff) / 10000.0, -1.0, 1.0);
+            e.PosSaturation = Math.Clamp(c.PosSatur / 10000.0, 0.0, 1.0);
+            e.NegSaturation = Math.Clamp(c.NegSatur / 10000.0, 0.0, 1.0);
+            e.DeadBand = Math.Clamp(c.DeadBand / 10000.0, 0.0, 1.0);
+        }
     }
 
     private void SetEnvelope(IntPtr packet)
     {
-        if (VJoy.Ffb_h_Eff_Envlp(packet, out var v) != VJoy.FfbOk)
-            return;
-        var e = Effect(v.EffectBlockIndex);
-        if (e is null) return;
-        e.Allocated = true;
-        e.HasEnvelope = true;
-        e.AttackLevel = Math.Clamp(v.AttackLevel / 10000.0, 0.0, 1.0);
-        e.FadeLevel = Math.Clamp(v.FadeLevel / 10000.0, 0.0, 1.0);
-        e.AttackTimeMs = v.AttackTime;
-        e.FadeTimeMs = v.FadeTime;
+        if (VJoy.Ffb_h_Eff_Envlp(packet, out var v) == VJoy.FfbOk)
+            ApplyEnvelope(v);
+    }
+
+    /// <summary>
+    /// An envelope applies to constant, ramp and periodic effects alike, so
+    /// it implies no type. It is kept, and the type is inferred from the
+    /// next parameter report.
+    /// </summary>
+    internal void ApplyEnvelope(in FfbEffEnvelope v)
+    {
+        lock (_gate)
+        {
+            var e = Effect(v.EffectBlockIndex);
+            if (e is null) return;
+            e.Allocated = true;
+            e.HasEnvelope = true;
+            e.AttackLevel = Math.Clamp(v.AttackLevel / 10000.0, 0.0, 1.0);
+            e.FadeLevel = Math.Clamp(v.FadeLevel / 10000.0, 0.0, 1.0);
+            e.AttackTimeMs = v.AttackTime;
+            e.FadeTimeMs = v.FadeTime;
+        }
     }
 
     private void EffectOperation(IntPtr packet, double nowMs)
     {
-        if (VJoy.Ffb_h_EffOp(packet, out var op) != VJoy.FfbOk)
-            return;
-        var e = Effect(op.EffectBlockIndex);
-        if (e is null) return;
+        if (VJoy.Ffb_h_EffOp(packet, out var op) == VJoy.FfbOk)
+            ApplyOperation(op, nowMs);
+    }
 
-        switch (op.EffectOp)
+    /// <summary>
+    /// Start / solo start / stop. A start for an effect of type None (one the
+    /// game created before this bridge was running) still leaves it playing:
+    /// it acts as soon as a parameter report lets its type be inferred.
+    /// </summary>
+    internal void ApplyOperation(in FfbEffOp op, double nowMs)
+    {
+        lock (_gate)
         {
-            case FfbOp.SoloStart:
-                for (int i = 1; i < MaxEffects; i++)
-                    _effects[i].Playing = false;
-                goto case FfbOp.Start;
+            var e = Effect(op.EffectBlockIndex);
+            if (e is null) return;
 
-            case FfbOp.Start:
-                e.Allocated = true;
-                e.Playing = true;
-                e.StartTimeMs = nowMs;
-                e.Iterations = Math.Max(1, (int)op.LoopCount);
-                Verbose($"ffb: start effect {op.EffectBlockIndex} ({e.Type})");
-                break;
+            switch (op.EffectOp)
+            {
+                case FfbOp.SoloStart:
+                    for (int i = 1; i < MaxEffects; i++)
+                        _effects[i].Playing = false;
+                    goto case FfbOp.Start;
 
-            case FfbOp.Stop:
-                e.Playing = false;
-                Verbose($"ffb: stop effect {op.EffectBlockIndex}");
-                break;
+                case FfbOp.Start:
+                    e.Allocated = true;
+                    e.Playing = true;
+                    e.StartTimeMs = nowMs;
+                    e.Iterations = Math.Max(1, (int)op.LoopCount);
+                    Verbose($"ffb: start effect {op.EffectBlockIndex} ({e.Type})");
+                    break;
+
+                case FfbOp.Stop:
+                    e.Playing = false;
+                    Verbose($"ffb: stop effect {op.EffectBlockIndex}");
+                    break;
+            }
         }
     }
 

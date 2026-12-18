@@ -490,5 +490,44 @@ Console.WriteLine("Connected-but-silent hint");
 }
 
 Console.WriteLine();
+Console.WriteLine("Effects the bridge never saw created (restart under a running game)");
+{
+    // AC EVO after a bridge restart: "start effect 2", then constant updates.
+    var engine = new FfbEngine(new FfbConfig());
+    engine.ApplyOperation(new FfbEffOp { EffectBlockIndex = 2, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
+    Near("a start alone gives no force", engine.ComputeTorque(still, 5), 0.0);
+    engine.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 2, Magnitude = 64036 });   // -1500
+    Near("start then constant -1500: torque -0.15", engine.ComputeTorque(still, 10), -0.15, 0.001);
+    engine.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 2, Magnitude = 4000 });
+    Near("later constant +4000: torque +0.40", engine.ComputeTorque(still, 20), 0.40, 0.001);
+
+    // The real effect report arrives after all: it wins (west, half gain).
+    engine.ApplyEffectReport(new FfbEffReport
+    {
+        EffectBlockIndex = 2, EffectType = FfbEffectType.Constant, Duration = 0xFFFF,
+        Gain = 128, Polar = 1, Direction = 0x6000,
+    });
+    Near("a real effect report overrides the inferred direction and gain",
+        engine.ComputeTorque(still, 30), -0.40 * 128 / 255.0, 0.002);
+
+    // Constant before start works too.
+    var early = new FfbEngine(new FfbConfig());
+    early.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 3, Magnitude = 2500 });
+    early.ApplyOperation(new FfbEffOp { EffectBlockIndex = 3, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
+    Near("constant then start: torque +0.25", early.ComputeTorque(still, 10), 0.25, 0.001);
+
+    // A known effect is never re-typed by a parameter report.
+    var known = new FfbEngine(new FfbConfig());
+    known.ApplyEffectReport(new FfbEffReport
+    {
+        EffectBlockIndex = 4, EffectType = FfbEffectType.Damper, Duration = 0xFFFF, Gain = 255, Polar = 1, Direction = 0x2000,
+    });
+    known.ApplyCondition(new FfbEffCond { EffectBlockIndex = 4, PosCoeff = 10000, NegCoeff = 10000, PosSatur = 10000, NegSatur = 10000 });
+    known.ApplyOperation(new FfbEffOp { EffectBlockIndex = 4, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
+    Near("a damper stays a damper (no force at rest)",
+        known.ComputeTorque(new WheelMotion { Position = 0.5 }, 10), 0.0, 0.001);
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

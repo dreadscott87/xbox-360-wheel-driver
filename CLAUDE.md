@@ -16,7 +16,10 @@ feedback via vJoy, and maps the game's force back onto the wheel.
 Works end to end on the hardware (Windows PC "cortana", receiver on WinUSB,
 vJoy 2.2): `run` with Assetto Corsa EVO drives the steering motor from the
 game's constant force and damper. vJoy 2.2 quirks are handled in `FfbEngine`
-(the FFB_EFF_REPORT layout, 16-bit direction, `S16()` sign extension). Buttons
+(the FFB_EFF_REPORT layout, 16-bit direction, `S16()` sign extension). Effects
+survive a wheel drop-out, and after a bridge restart under a running game the
+engine infers an effect's type from its parameter reports (`InferType`),
+because the game never re-uploads them. Buttons
 all map correctly (an earlier "dead Y" was the connected-but-silent state,
 PROTOCOL.md 2.1.2, which only a Guide-hold power cycle clears; `run`/`monitor`
 hint at it via `InputStallDetector`). X bounces, hence `Input.ButtonDebounceMs`. Still being verified: the force sign in games

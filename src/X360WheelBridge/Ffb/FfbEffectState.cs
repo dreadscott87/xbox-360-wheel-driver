@@ -11,6 +11,12 @@ public sealed class FfbEffectState
     public bool Allocated;
     public FfbEffectType Type = FfbEffectType.None;
 
+    /// <summary>
+    /// The type was guessed from a parameter report because the effect report
+    /// was never seen (bridge restarted under a running game).
+    /// </summary>
+    public bool Inferred;
+
     /// <summary>Effect duration in ms, or -1 for infinite.</summary>
     public double DurationMs = -1;
 
@@ -59,6 +65,7 @@ public sealed class FfbEffectState
     public void Reset()
     {
         Allocated = false;
+        Inferred = false;
         Playing = false;
         Type = FfbEffectType.None;
         DurationMs = -1;
