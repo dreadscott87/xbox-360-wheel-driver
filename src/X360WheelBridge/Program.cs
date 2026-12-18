@@ -40,6 +40,7 @@ bool deepFlag = HasFlag("deep");
 bool interactiveFlag = HasFlag("interactive");
 bool rightChannelFlag = HasFlag("right");
 string? backendOption = Option("backend");
+string? dumpInOption = Option("dump-in");
 
 AppConfig config;
 string configPath;
@@ -271,6 +272,19 @@ int RunBridge()
             Console.WriteLine();
             Console.WriteLine($"Config: {configPath}{(File.Exists(configPath) ? "" : "  (not present, using defaults - 'init' writes one)")}");
             Console.WriteLine($"Wheel:  {backend.Name} - {backend.Description}");
+            if (dumpInOption is not null)
+            {
+                if (backend is RawBackend dumping)
+                {
+                    Console.WriteLine(dumping.DumpPath is { } dumpPath
+                        ? $"Dump:   every IN and OUT packet to {dumpPath}"
+                        : $"Dump:   could not open {dumpInOption}: {dumping.DumpError}");
+                }
+                else
+                {
+                    Console.WriteLine("Dump:   --dump-in needs the raw backend; ignored.");
+                }
+            }
             Console.WriteLine($"vJoy:   device {feeder.DeviceId}, {feeder.ButtonCount} buttons, " +
                               $"force feedback {(feeder.HasFfb ? "enabled" : "DISABLED")}");
             Console.WriteLine($"Pad:    {padStatus}");
@@ -320,7 +334,8 @@ IWheelBackend? OpenBackend(AppConfig cfg)
 
     if (cfg.Backend is WheelBackendKind.Raw or WheelBackendKind.Auto)
     {
-        var raw = RawBackend.Open(cfg.RawPadIndex, cfg.Ffb, out string rawError);
+        var raw = RawBackend.Open(cfg.RawPadIndex, cfg.Ffb, out string rawError,
+            command.Equals("run", StringComparison.OrdinalIgnoreCase) ? dumpInOption : null);
         if (raw is not null)
         {
             return raw;   // it lights its own player LED on open and on every reconnect
@@ -397,6 +412,8 @@ void PrintUsage()
           --backend <kind>   XInput, Raw or Auto - overrides the config file.
           --verbose          Log every force feedback packet the game sends;
                              monitor (raw): print every USB packet received.
+          --dump-in <file>   run (raw): append every IN packet (raw, before any
+                             parsing) and OUT packet to <file>, timestamped.
           --deep             discover: also try undocumented command bytes.
           --interactive      discover: ask after each candidate whether you felt it.
           --right            characterize: sweep the right channel instead of the left.

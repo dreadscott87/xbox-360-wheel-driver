@@ -73,7 +73,7 @@ public sealed class RawBackend : IWheelBackend
     private readonly object _writeGate = new();
 
     private RawBackend(SafeFileHandle device, IntPtr rootInterface, IntPtr iface,
-        byte inPipe, byte outPipe, string description, FfbConfig ffb, int slot)
+        byte inPipe, byte outPipe, string description, FfbConfig ffb, int slot, string? dumpPath)
     {
         _slot = Math.Clamp(slot, 0, 3);
         _device = device;
@@ -89,6 +89,13 @@ public sealed class RawBackend : IWheelBackend
             _effect = new EffectForceOutput(packet => SendRawPacket(packet), ffb);
         _rumbleGain = ffb.RumbleMode != RumbleMode.Off ? 1.0 : 0.0;
         _rumbleFloorPercent = ffb.RumbleFloorPercent;
+
+        // Before the reader and the first packets, so the dump has everything.
+        if (dumpPath is not null)
+        {
+            try { _dump = new PacketDump(dumpPath); }
+            catch (Exception ex) { DumpError = ex.Message; }
+        }
 
         _reader = new Thread(ReadLoop) { IsBackground = true, Name = "wheelbridge-usb-reader" };
         _reader.Start();
@@ -217,7 +224,7 @@ public sealed class RawBackend : IWheelBackend
     /// Opens pad slot <paramref name="padIndex"/> (0-3) on the first receiver
     /// that WinUSB will accept.
     /// </summary>
-    public static RawBackend? Open(int padIndex, FfbConfig ffb, out string error)
+    public static RawBackend? Open(int padIndex, FfbConfig ffb, out string error, string? dumpPath = null)
     {
         var receivers = FindReceivers();
         if (receivers.Count == 0)
@@ -284,7 +291,7 @@ public sealed class RawBackend : IWheelBackend
 
             error = "";
             return new RawBackend(device, root, iface, inPipe, outPipe,
-                $"{name}, pad slot {padIndex}, IN 0x{inPipe:X2} / OUT 0x{outPipe:X2}", ffb, padIndex);
+                $"{name}, pad slot {padIndex}, IN 0x{inPipe:X2} / OUT 0x{outPipe:X2}", ffb, padIndex, dumpPath);
         }
 
         error = string.Join(Environment.NewLine, problems);
@@ -320,17 +327,37 @@ public sealed class RawBackend : IWheelBackend
 
     // -----------------------------------------------------------------------
 
+    private const int ErrorSemTimeout = 121;   // WinUSB's pipe timeout
+
+    private PacketDump? _dump;
+
+    /// <summary><c>--dump-in</c> file in use (full path), or null.</summary>
+    public string? DumpPath => _dump?.Path;
+
+    /// <summary>Why the dump file could not be opened, or null.</summary>
+    public string? DumpError { get; private set; }
+
     private void ReadLoop()
     {
         var buffer = new byte[32];
+        int lastError = 0;
         while (_running)
         {
             if (!WinUsb.Read(_interface, _inPipe, buffer, out int transferred))
             {
                 // A timeout is the normal state when the wheel is idle or off.
+                // Anything else goes in the dump (once per change of error):
+                // a read that fails for another reason loses that packet.
+                int error = Marshal.GetLastPInvokeError();
+                if (error != ErrorSemTimeout && error != lastError && _running)
+                    _dump?.InError(error);
+                lastError = error;
                 Thread.Sleep(2);
                 continue;
             }
+            lastError = 0;
+            // Raw, before the tap and before any parsing or filtering.
+            _dump?.In(buffer, transferred);
             if (transferred >= 2)
             {
                 PacketTap?.Invoke(Convert.ToHexString(buffer, 0, transferred));
@@ -595,7 +622,8 @@ public sealed class RawBackend : IWheelBackend
             // other means a repeat is flipped even with rumble sent in
             // between, which is safe whichever way the wheel compares.
             LastSent = buffer;
-            WinUsb.Write(_interface, _outPipe, buffer, out _);
+            bool ok = WinUsb.Write(_interface, _outPipe, buffer, out _);
+            _dump?.Out(buffer, ok);
         }
     }
 
@@ -687,6 +715,8 @@ public sealed class RawBackend : IWheelBackend
             WinUsb.Free(_interface);
         WinUsb.Free(_rootInterface);
         _device.Dispose();
+        _dump?.Dispose();   // after the shutdown packets, so they are in it
+        _dump = null;
     }
 
     // -----------------------------------------------------------------------

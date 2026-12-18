@@ -550,6 +550,31 @@ Console.WriteLine("Non-blocking console (QuickEdit-paused window)");
 }
 
 Console.WriteLine();
+Console.WriteLine("Packet dump (--dump-in)");
+{
+    string path = Path.Combine(Path.GetTempPath(), $"wb-dump-{Guid.NewGuid():N}.txt");
+    var dump = new PacketDump(path);
+    byte[] status = Convert.FromHexString("000000F0000000000000000000000000");
+    byte[] report = Convert.FromHexString("000100F0001300001000FF7F00000000000000000000000000000000000000");
+    for (int i = 0; i < 5; i++) dump.In(status, status.Length);
+    dump.In(report, 29);
+    dump.Out(Convert.FromHexString("00010FC0080140"), true);
+    dump.Out(Convert.FromHexString("00010FC0880140"), false);
+    dump.InError(31);
+    dump.Dispose();
+    var lines = File.ReadAllLines(path);
+    File.Delete(path);
+    int statusLines = lines.Count(l => l.Contains(" IN  000000F0"));
+    Check("identical F0 status collapsed to one line", statusLines == 1, $"{statusLines}");
+    Check("input report written raw, full length", lines.Any(l => l.EndsWith(" IN  " + Convert.ToHexString(report, 0, 29))), "");
+    Check("OUT packets written, failures marked", lines.Any(l => l.Contains("OUT 00010FC0080140") && !l.Contains("FAILED"))
+        && lines.Any(l => l.Contains("OUT 00010FC0880140") && l.Contains("FAILED")), "");
+    Check("read errors written", lines.Any(l => l.Contains("IN! read failed, Win32 error 31")), "");
+    Check("lines are timestamped", lines.Where(l => !l.StartsWith('#')).All(l => double.TryParse(l.Trim().Split(' ')[0],
+        System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _)), "");
+}
+
+Console.WriteLine();
 Console.WriteLine("Silent wheel recovery");
 {
     var r = new SilentWheelRecovery();
