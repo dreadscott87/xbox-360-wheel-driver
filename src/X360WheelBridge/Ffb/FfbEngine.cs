@@ -165,8 +165,19 @@ public sealed class FfbEngine
         var e = Effect(c.EffectBlockIndex);
         if (e is null) return;
         e.Allocated = true;
-        e.ConstantMagnitude = Math.Clamp(c.Magnitude / 10000.0, -1.0, 1.0);
+        e.ConstantMagnitude = Math.Clamp(S16(c.Magnitude) / 10000.0, -1.0, 1.0);
+        if (_constantLogCount++ % 50 == 0)
+            Verbose($"ffb: constant {c.EffectBlockIndex} raw magnitude {c.Magnitude} -> {S16(c.Magnitude)}");
     }
+
+    private int _constantLogCount;
+
+    /// <summary>
+    /// vJoy 2.2 hands signed effect values over as 16-bit two's complement
+    /// zero-extended into a LONG: -1500 arrives as 64036. Seen on hardware with
+    /// Assetto Corsa EVO. Values already in -10000..10000 pass through.
+    /// </summary>
+    internal static int S16(int v) => v is > short.MaxValue and <= ushort.MaxValue ? v - 0x10000 : v;
 
     private void SetRampForce(IntPtr packet)
     {
@@ -175,8 +186,8 @@ public sealed class FfbEngine
         var e = Effect(r.EffectBlockIndex);
         if (e is null) return;
         e.Allocated = true;
-        e.RampStart = Math.Clamp(r.Start / 10000.0, -1.0, 1.0);
-        e.RampEnd = Math.Clamp(r.End / 10000.0, -1.0, 1.0);
+        e.RampStart = Math.Clamp(S16(r.Start) / 10000.0, -1.0, 1.0);
+        e.RampEnd = Math.Clamp(S16(r.End) / 10000.0, -1.0, 1.0);
     }
 
     private void SetPeriodic(IntPtr packet)
@@ -187,7 +198,7 @@ public sealed class FfbEngine
         if (e is null) return;
         e.Allocated = true;
         e.PeriodicMagnitude = Math.Clamp(p.Magnitude / 10000.0, 0.0, 1.0);
-        e.PeriodicOffset = Math.Clamp(p.Offset / 10000.0, -1.0, 1.0);
+        e.PeriodicOffset = Math.Clamp(S16(p.Offset) / 10000.0, -1.0, 1.0);
         e.PeriodicPhaseDeg = (p.Phase % 36000) / 100.0;
         // A zero period would divide by zero below; treat it as the shortest
         // period the output rate can express.
@@ -210,9 +221,9 @@ public sealed class FfbEngine
 
         e.Allocated = true;
         e.HasCondition = true;
-        e.CenterOffset = Math.Clamp(c.CenterPointOffset / 10000.0, -1.0, 1.0);
-        e.PosCoeff = Math.Clamp(c.PosCoeff / 10000.0, -1.0, 1.0);
-        e.NegCoeff = Math.Clamp(c.NegCoeff / 10000.0, -1.0, 1.0);
+        e.CenterOffset = Math.Clamp(S16(c.CenterPointOffset) / 10000.0, -1.0, 1.0);
+        e.PosCoeff = Math.Clamp(S16(c.PosCoeff) / 10000.0, -1.0, 1.0);
+        e.NegCoeff = Math.Clamp(S16(c.NegCoeff) / 10000.0, -1.0, 1.0);
         e.PosSaturation = Math.Clamp(c.PosSatur / 10000.0, 0.0, 1.0);
         e.NegSaturation = Math.Clamp(c.NegSatur / 10000.0, 0.0, 1.0);
         e.DeadBand = Math.Clamp(c.DeadBand / 10000.0, 0.0, 1.0);
