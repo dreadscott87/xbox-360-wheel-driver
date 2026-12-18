@@ -581,6 +581,13 @@ the wheel dropped after "command byte 0x04", which was really the reset from
   smaller one once it has stood 200 ms). The bridge then 20 ms-limits it
   again. When the fade takes the coefficient to 0 the effect is stopped, not
   freed **[unverified on hardware]**.
+- **Hybrid Track (`HybridStyle`, default):** the same spring at index 7,
+  coefficient round(k_s × 127) with k_s = base + load × |force| (≤ 1). Its
+  centre byte is round(c × 127), c = theta + force / k_s, clamped to ±1. A
+  block goes out on any change of 1 count, at most 50 a second (25 after any
+  reject). That is the busiest condition traffic yet. Whether the wheel
+  keeps up is not known **[unverified on hardware]**. The bridge's own
+  minimum gap between condition blocks is 18 ms.
 - **On-wheel friction (`Ffb.WheelFriction`, default 0.2):** index 8, create
   type `0B`, symmetric block, kept like the damper, in both modes
   **[unverified on hardware]**.

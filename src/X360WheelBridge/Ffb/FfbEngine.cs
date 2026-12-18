@@ -31,7 +31,8 @@ public enum RumbleMotor
 /// <summary>Hybrid mode's centring model: k, centre, residual constant force, spring byte sent, fade.</summary>
 public readonly record struct HybridStatus(
     double K, double Theta0, double Residual, sbyte SpringCoefficient, double Fade, bool FitAccepted, string? Rejection,
-    double KEff, double Offset);
+    double KEff, double Offset,
+    bool Track = false, double Ks = 0, double Centre = 0, double Tau = 0);
 
 public readonly record struct FfbStatus(
     int ActiveEffects,
@@ -702,6 +703,13 @@ public sealed class FfbEngine
 
     private readonly HybridForce _hybrid;
 
+    /// <summary>Hybrid Track: spring blocks per second (50, or 25 after the wheel rejects blocks).</summary>
+    public double HybridTrackUpdateHz
+    {
+        get { lock (_gate) return 1000.0 / _hybrid.TrackPublishIntervalMs; }
+        set { lock (_gate) _hybrid.TrackPublishIntervalMs = 1000.0 / Math.Clamp(value, 1.0, 50.0); }
+    }
+
     /// <summary>The hybrid spring for the wheel from the last ComputeTorque, or null.</summary>
     public ConditionBlock? HybridSpring
     {
@@ -716,7 +724,8 @@ public sealed class FfbEngine
             lock (_gate)
                 return new HybridStatus(_hybrid.K, _hybrid.Theta0, _hybrid.Residual, _hybrid.SpringCoefficient,
                     _hybrid.Fade, _hybrid.Model.Accepted, _hybrid.Model.Rejection,
-                    _hybrid.KEff, _hybrid.Offset);
+                    _hybrid.KEff, _hybrid.Offset,
+                    _config.HybridStyle == HybridStyle.Track, _hybrid.Ks, _hybrid.Centre, _hybrid.Tau);
         }
     }
 

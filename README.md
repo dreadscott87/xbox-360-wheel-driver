@@ -226,10 +226,15 @@ The settings that matter most:
 | `Ffb.MinForcePercent` | `0` | Raise if small forces do nothing — the motor has stiction to overcome. |
 | `Ffb.OutputMode` | `Bidirectional` | How torque maps onto the output channels. |
 | `Ffb.IdleSpringGain` | `0` | Synthetic centring when no game effect is playing. |
-| `Ffb.WheelDamper` | `0.3` | Raw mode: a damper effect played by the wheel itself, all session (0–1, 0 = off). No loop delay, so it can calm the hands-off oscillation where a PC-side damper cannot. The wheel's damper is weak, so 0.5–1.0 may be needed. Try it on the bench with `WheelBridge damper 0.5`. |
+| `Ffb.WheelDamper` | not set | Not set: 1.0 in Hybrid Track (it clearly helped on hardware), else 0.3. Raw mode: a damper effect played by the wheel itself, all session (0–1, 0 = off). No loop delay, so it can calm the hands-off oscillation where a PC-side damper cannot. The wheel's damper is weak, so 0.5–1.0 may be needed. Try it on the bench with `WheelBridge damper 0.5`. |
 | `Ffb.NativeConditions` | `true` | Raw mode: the game's own spring, damper, inertia and friction effects are played by the wheel instead of being computed on the PC. |
 | `Ffb.WheelFriction` | `0.2` | Raw mode: a friction effect played by the wheel itself, all session, for weight in the rim (0–1, 0 = off). |
 | `Ffb.Mode` | `Direct` | `Direct`: the game's whole force goes through the constant effect. `Hybrid` (raw mode): the game's centring is fitted online and played as a spring on the wheel, with no loop delay; only the rest (cornering load beyond the spring, kerbs, slides) goes through the constant effect. See "Hybrid force feedback" below. |
+| `Ffb.HybridStyle` | `Track` | Hybrid: `Track` keeps a plain linear spring on the wheel and moves its centre every tick to c = steering + game force / stiffness. At the rim's position it then gives exactly the game's force, and any movement away from there meets the wheel's own restoring force at once. `Fit` is the first design: an online fit of the game's centring law (the settings below marked Fit). |
+| `Ffb.HybridTrackBase` | `0.1` | Track: spring stiffness with no game force (0–1, 1 = 7F). Light weight on straights and in menus. |
+| `Ffb.HybridTrackLoadGain` | `1.2` | Track: stiffness added per unit of game force, smoothed over about 150 ms. Stiffness = base + this × force, capped at 1.0, so it gets heavier the harder you corner. |
+| `Ffb.HybridTrackResidualGain` | `0` | Track: what the spring has not caught up with, sent as constant force × this, for fast detail. 0 = no constant force at all. |
+| `Ffb.HybridTrackUpdateHz` | `50` | Track: spring blocks per second (the centre byte changes almost every tick). Drops to 25 by itself for the session if the wheel rejects a block. |
 | `Ffb.HybridSpringGain` | `1.0` | Hybrid: spring coefficient = fitted stiffness × this (capped at full). Lower it if the wheel feels stiffer than the game should be; raise it if centring feels weak. |
 | `Ffb.HybridProgressive` | `1.5` | Hybrid: progressive spring. The coefficient is multiplied by 1 + this × (d / `HybridProgressiveRef`)^`HybridProgressiveExp`, d = distance of the rim from the fitted centre, so the wheel gets harder to turn the further it is turned. With the defaults: ×1 at the centre, ×1.375 at a quarter lock, ×2.5 at half lock, ×7 at full lock. Still capped at full (7F). 0 = linear. |
 | `Ffb.HybridProgressiveExp` | `2.0` | Hybrid: shape of that curve: 1 grows evenly, 2 (square) stays soft near the centre and climbs steeply, 3 even more so. |
@@ -525,6 +530,16 @@ back, so anything the PC adds arrives late.
   0.5 and above it made the rim oscillate on its own.
 - **Keep `Ffb.OverallGain` at 1.0 and `Ffb.MinForcePercent` at 0** until it
   is stable. Both raise the loop gain.
+
+**Hybrid Track (`HybridStyle`, the default).** No model and no fit: each
+tick the spring's stiffness is `HybridTrackBase` + `HybridTrackLoadGain` ×
+the game's force level, and its centre is put where the spring gives the
+game's force at the rim's position. The status line reads, for example,
+`ks 0.46 c +0.62 tau -0.31 spr 58`: stiffness, centre, game force and the
+coefficient byte sent. When the game's force is near zero, the centre is
+the rim's own position, so there is no pull, only the base weight. The
+centre is limited to ±1 (full lock), so a large force at a low stiffness
+far from the centre is cut short.
 
 **Hybrid force feedback (`Ffb.Mode = Hybrid`).** If the on-wheel damper
 does not stop the loop (on hardware even `WheelDamper` 1.0 did not, under

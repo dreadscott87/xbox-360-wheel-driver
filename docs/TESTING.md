@@ -266,6 +266,13 @@ wheel (−127…127, + = right).
     "automatic: off while the wheel damps"), drive straight hands-off.
     Report the lowest `WheelDamper` that stops the swing. Only then raise
     `OverallGain` for more corner force.
+- **hybrid Track** (the default `HybridStyle`; `WheelDamper` unset means
+  1.0). Hands-off on a straight, throw-and-let-go, and corners, as below.
+  Report whether straights feel nearly free and corners heavy, and give the
+  `ks`/`c`/`tau` readings mid-corner. Watch for "dropping to 25/s" in the
+  log (the wheel rejecting 50 blocks a second). If corners feel weak, raise
+  `HybridTrackLoadGain`. If straights bounce, lower `HybridTrackBase` or
+  try `HybridTrackResidualGain` 0. Compare with `"HybridStyle": "Fit"`.
 - **hybrid mode** (`"Mode": "Hybrid"` under `Ffb`, raw mode). Check that
   the header's `Force:` line says Hybrid. Then:
   - **Menus and pits.** The rim should be light and the status line should

@@ -45,7 +45,7 @@ public sealed class EffectForceOutput
     public const byte NativeFrictionIndex = 6;
     public const byte HybridSpringIndex = 7;
     public const byte WheelFrictionIndex = 8;
-    private const int MinConditionUpdateMs = 20;
+    private const int MinConditionUpdateMs = 18;   // lets 50 Hz Track blocks through tick jitter
 
     private sealed class ConditionSlot
     {
@@ -77,8 +77,8 @@ public sealed class EffectForceOutput
     {
         _send = send;
         _config = config;
-        if (config.WheelDamper > 0)
-            _wheelDamper.Desired = ConditionBlock.Symmetric(config.WheelDamper);
+        if (config.WheelDamperInUse > 0)
+            _wheelDamper.Desired = ConditionBlock.Symmetric(config.WheelDamperInUse);
         if (config.WheelFriction > 0)
             _wheelFriction.Desired = ConditionBlock.Symmetric(config.WheelFriction);
     }

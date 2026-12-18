@@ -1058,7 +1058,7 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
     Check("a centre beyond half lock is not accepted", !offCentre.Accepted && offCentre.Rejection == "centre out of range", offCentre.Rejection ?? "");
 
     // 2. The whole split, with the game answering a position 30 ms old.
-    var cfg = new FfbConfig { Mode = FfbMode.Hybrid, HybridFitLagMs = 30, HybridProgressive = 0, HybridLoadGain = 0 };
+    var cfg = new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit, HybridFitLagMs = 30, HybridProgressive = 0, HybridLoadGain = 0 };
     var hy = new HybridForce(cfg);
     const double k = 0.8, c0 = 0.1;
     double sumAbsResidual = 0, sumAbsTau = 0;
@@ -1104,7 +1104,7 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
 
     // 5. A stiffer game than the spring can hold (k 4 > 7F): coefficient
     //    capped, the rest left in the residual, the sum kept within range.
-    var stiff = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, HybridResidualGain = 1.0 });
+    var stiff = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit, HybridResidualGain = 1.0 });
     double worstSum = 0;
     for (int i = 0; i < 400; i++)
     {
@@ -1154,14 +1154,14 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
         }
         return h.SpringCoefficient;
     }
-    var linear = new FfbConfig { Mode = FfbMode.Hybrid, HybridProgressive = 0, HybridLoadGain = 0 };
-    var curved = new FfbConfig { Mode = FfbMode.Hybrid, HybridLoadGain = 0 };
+    var linear = new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit, HybridProgressive = 0, HybridLoadGain = 0 };
+    var curved = new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit, HybridLoadGain = 0 };
     double cLin = SettledCoefficient(linear, 0.4), cNear = SettledCoefficient(curved, 0.05), cFar = SettledCoefficient(curved, 0.4);
     Check("progressive spring: stiffer far from centre than near it", cFar > cNear + 10, $"near {cNear}, far {cFar}");
     Check("progressive spring: stiffer than the linear one at 0.4", cFar > cLin + 10, $"linear {cLin}, progressive {cFar}");
-    var loaded = new FfbConfig { Mode = FfbMode.Hybrid, HybridProgressive = 0, HybridLoadGain = 2.0 };
+    var loaded = new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit, HybridProgressive = 0, HybridLoadGain = 2.0 };
     Check("load stiffening: more force, stiffer spring", SettledCoefficient(loaded, 0.4) > cLin + 5, $"{SettledCoefficient(loaded, 0.4)} vs {cLin}");
-    var huge = new FfbConfig { Mode = FfbMode.Hybrid, HybridProgressive = 10, HybridLoadGain = 4, HybridSpringGain = 4 };
+    var huge = new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit, HybridProgressive = 10, HybridLoadGain = 4, HybridSpringGain = 4 };
     var hh = new HybridForce(huge);
     double maxCoeff = 0;
     for (int i = 0; i < 400; i++)
@@ -1234,6 +1234,107 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
         && WheelProtocol.WhyDangerous(WheelProtocol.CreateCondition(7, 0x08)) is null, "");
     Check("Mode defaults to Direct", new FfbConfig().Mode == FfbMode.Direct, "");
     Check("RumbleMode defaults to Auto", new FfbConfig().RumbleMode == RumbleMode.Auto, "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Hybrid Track: a linear spring re-centred to give the game's force");
+{
+    var cfg = new FfbConfig { Mode = FfbMode.Hybrid };   // Track is the default style
+    Check("HybridStyle defaults to Track", cfg.HybridStyle == HybridStyle.Track, "");
+    Near("defaults: base 0.1", cfg.HybridTrackBase, 0.1, 1e-12);
+    Near("defaults: load gain 1.2", cfg.HybridTrackLoadGain, 1.2, 1e-12);
+    Near("WheelDamper unset: 1.0 in Track", cfg.WheelDamperInUse, 1.0, 1e-12);
+    Near("WheelDamper unset: 0.3 in Direct", new FfbConfig().WheelDamperInUse, 0.3, 1e-12);
+    Near("WheelDamper unset: 0.3 in Fit", new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit }.WheelDamperInUse, 0.3, 1e-12);
+    Near("WheelDamper set: as set", new FfbConfig { Mode = FfbMode.Hybrid, WheelDamper = 0.5 }.WheelDamperInUse, 0.5, 1e-12);
+
+    // Stiffness: linear in load, capped.
+    Near("ks at no load = base", HybridForce.TrackStiffness(0, cfg), 0.1, 1e-12);
+    Near("ks at load 0.25 = 0.1 + 1.2 x 0.25", HybridForce.TrackStiffness(0.25, cfg), 0.4, 1e-12);
+    Near("ks at load 0.5 = 0.7", HybridForce.TrackStiffness(0.5, cfg), 0.7, 1e-12);
+    Near("ks linear: equal steps for equal load",
+        HybridForce.TrackStiffness(0.5, cfg) - HybridForce.TrackStiffness(0.4, cfg),
+        HybridForce.TrackStiffness(0.3, cfg) - HybridForce.TrackStiffness(0.2, cfg), 1e-12);
+    Near("ks capped at 1.0 (7F)", HybridForce.TrackStiffness(1.0, cfg), 1.0, 1e-12);
+
+    // Centre: the spring's force at the rim is the game's torque.
+    foreach (var (th, tau, ks) in new[] { (0.2, -0.5, 0.7), (-0.3, 0.4, 0.58), (0.0, 0.1, 0.22), (-0.1, 0.9, 1.0) })
+    {
+        double c = HybridForce.TrackCentre(th, tau, ks, cfg.HybridFadeBelow);
+        Near($"theta {th:+0.0;-0.0}, tau {tau:+0.0;-0.0}: spring at theta = tau", -ks * (th - c), tau, 1e-9);
+    }
+    Near("centre clamps at +1", HybridForce.TrackCentre(0.8, 0.9, 0.2, 0.03), 1.0, 1e-12);
+    Near("centre clamps at -1", HybridForce.TrackCentre(-0.5, -1.0, 0.1, 0.03), -1.0, 1e-12);
+    Near("small tau (0.01): c = theta, no pull", HybridForce.TrackCentre(0.3, 0.01, 0.1, 0.03), 0.3, 1e-12);
+    Near("tau 0: c = theta", HybridForce.TrackCentre(-0.4, 0, 0.1, 0.03), -0.4, 1e-12);
+    double cLo = HybridForce.TrackCentre(0, 0.0151, 0.1, 0.03), cHi = HybridForce.TrackCentre(0, 0.0299, 0.1, 0.03);
+    Check("the small-force ramp is continuous", cLo < 0.01 && cHi > 0.28 && cHi < 0.3, $"{cLo:0.000} .. {cHi:0.000}");
+
+    // Through the whole path, with the bytes quantised: spring at theta ~ tau.
+    var hy = new HybridForce(cfg);
+    bool constantSeen = false;
+    double worst = 0;
+    int publishes = 0;
+    ConditionBlock? last = null;
+    for (int i = 0; i < 200; i++)
+    {
+        double t = i * 0.01;
+        double th = 0.3 * Math.Sin(2 * Math.PI * 0.5 * t);
+        double tau = -0.6 * th + 0.2;
+        double r = hy.Update(tau, th, true, 0.01, t * 1000);
+        if (r != 0) constantSeen = true;
+        if (hy.Spring != last) { publishes++; last = hy.Spring; }
+        if (i > 20 && i % 2 == 0)
+            worst = Math.Max(worst, Math.Abs(HybridForce.SpringForce(hy.Spring, th) - tau));
+    }
+    Check("spring output at the rim tracks the game torque (quantised bytes)", worst < 0.03, $"worst {worst:0.000}");
+    Check("no constant force by default (HybridTrackResidualGain 0)", !constantSeen, "");
+    Check("blocks at most 50 Hz", publishes <= 101, $"{publishes} in 2 s");
+    Check("status: ks, c and tau", hy.Ks > 0.1 && Math.Abs(hy.Tau - (-0.6 * 0.3 * Math.Sin(2 * Math.PI * 0.5 * 1.99) + 0.2)) < 1e-9, $"ks {hy.Ks:0.00} c {hy.Centre:0.00} tau {hy.Tau:0.00}");
+    hy.TrackPublishIntervalMs = 40;
+    publishes = 0;
+    for (int i = 200; i < 400; i++)
+    {
+        double t = i * 0.01;
+        double th = 0.3 * Math.Sin(2 * Math.PI * 0.5 * t);
+        hy.Update(-0.6 * th + 0.2, th, true, 0.01, t * 1000);
+        if (hy.Spring != last) { publishes++; last = hy.Spring; }
+    }
+    Check("fallback 25 Hz: at most 25 blocks a second", publishes <= 51, $"{publishes} in 2 s");
+
+    // Menus: no game effect, base weight, no pull.
+    for (int i = 0; i < 100; i++)
+        hy.Update(0.5, 0.2, false, 0.01, 4000 + i * 10);
+    Check("no effect playing: spring at base, centred on the rim",
+        hy.Spring is { } m && m.RightCoeff == WheelProtocol.ToSigned(0.1) && Math.Abs(m.Center - WheelProtocol.ToSigned(0.2)) <= 1, $"{hy.Spring}");
+
+    var withDetail = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, HybridTrackResidualGain = 1.0 });
+    withDetail.Update(-0.2, 0.0, true, 0.01, 0);
+    double detail = withDetail.Update(-0.6, 0.0, true, 0.01, 5);   // inside the 20 ms gap: the spring still gives about -0.2
+    Check("HybridTrackResidualGain: the constant carries what the spring has not caught up with",
+        detail < -0.2, $"{detail:0.00}");
+
+    // InvertForce: the spring gives the same sign as the Direct path would.
+    double DirectAndTrack(bool track)
+    {
+        var c = Plain();
+        c.InvertForce = true;
+        c.Mode = track ? FfbMode.Hybrid : FfbMode.Direct;
+        var e = new FfbEngine(c) { HybridActive = track };
+        e.ApplyEffectReport(new FfbEffReport
+        {
+            EffectBlockIndex = 2, EffectType = FfbEffectType.Constant, Duration = 0xFFFF, Gain = 255, Polar = 1, Direction = 0x2000,
+        });
+        e.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 2, Magnitude = 3000 });
+        e.ApplyOperation(new FfbEffOp { EffectBlockIndex = 2, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
+        double outp = 0;
+        for (int i = 1; i <= 60; i++)
+            outp = e.ComputeTorque(new WheelMotion { Position = 0.1 }, i * 10);
+        return track ? HybridForce.SpringForce(e.HybridSpring, 0.1) : outp;
+    }
+    double direct = DirectAndTrack(false), viaSpring = DirectAndTrack(true);
+    Check("InvertForce: Direct gives -0.3 for a +0.3 constant", Math.Abs(direct + 0.3) < 0.01, $"{direct:0.000}");
+    Check("InvertForce: the Track spring gives the same -0.3 at the rim", Math.Abs(viaSpring - direct) < 0.02, $"{viaSpring:0.000}");
 }
 
 Console.WriteLine();

@@ -123,6 +123,8 @@ public sealed class HybridForce
         _k = _theta0 = _residual = _output = 0;
         _offset = _publishedScale = 0;
         _multiplier = 1;
+        _trackLoad = _ks = _centre = _tau = 0;
+        _trackStarted = false;
         Spring = null;
         _lastPublishMs = double.NegativeInfinity;
         _pendingSinceMs = double.NaN;
@@ -136,6 +138,8 @@ public sealed class HybridForce
     /// </summary>
     public double Update(double tau, double theta, bool gameActive, double dt, double nowMs)
     {
+        if (_config.HybridStyle == HybridStyle.Track)
+            return UpdateTrack(tau, theta, gameActive, dt, nowMs);
         Remember(nowMs, theta);
         double lagged = ThetaAt(nowMs - _config.HybridFitLagMs);
         if (!_started)
@@ -204,6 +208,84 @@ public sealed class HybridForce
             ? FfbEngine.LowPass(_residual, residual, _config.HybridResidualFilterHz, dt)
             : residual;
         double output = _residual * _config.HybridResidualGain;
+        if (_config.HybridLimitSum)
+            output = Math.Clamp(output, -1 - spring, 1 - spring);
+        _output = Math.Clamp(output, -1, 1);
+        return _output;
+    }
+
+    // ---- Track style -------------------------------------------------------
+
+    private const double TrackLoadHz = 1.06;   // time constant ~150 ms for the load behind k_s
+    private double _trackLoad, _ks, _centre, _tau;
+    private bool _trackStarted;
+
+    /// <summary>Track: largest interval between spring blocks, set by the runner (50 Hz, 25 after rejects).</summary>
+    public double TrackPublishIntervalMs { get; set; } = 20.0;
+
+    /// <summary>Track: stiffness in use, 0..1 (1 = 7F).</summary>
+    public double Ks => _ks;
+
+    /// <summary>Track: spring centre chosen on the last tick, -1..1.</summary>
+    public double Centre => _centre;
+
+    /// <summary>The game torque of the last tick, in the wheel's frame.</summary>
+    public double Tau => _tau;
+
+    /// <summary>Track stiffness for a smoothed load |tau| (0..1): base + load gain x load, capped at 1.</summary>
+    public static double TrackStiffness(double load, FfbConfig config) =>
+        Math.Clamp(config.HybridTrackBase + config.HybridTrackLoadGain * Math.Clamp(load, 0, 1), 0, 1);
+
+    /// <summary>
+    /// Track centre: c = theta + tau / k_s, clamped to +-1, so that the
+    /// spring's force at theta, -k_s (theta - c), is the game's tau. Below
+    /// <paramref name="small"/> the torque is ramped to zero (c = theta: no
+    /// pull), continuously, from half of it.
+    /// </summary>
+    public static double TrackCentre(double theta, double tau, double ks, double small)
+    {
+        if (ks <= 0)
+            return Math.Clamp(theta, -1, 1);
+        double half = small / 2;
+        double weight = half <= 0 ? 1 : Math.Clamp((Math.Abs(tau) - half) / half, 0, 1);
+        return Math.Clamp(theta + tau * weight / ks, -1, 1);
+    }
+
+    /// <summary>
+    /// Track: a linear spring whose centre is moved every tick so that, at
+    /// the rim's position, it gives exactly the game's torque. Any movement
+    /// away from that position meets the wheel's own restoring force at
+    /// once, with no loop delay. Stiffness is base + load x |tau|.
+    /// </summary>
+    private double UpdateTrack(double tau, double theta, bool gameActive, double dt, double nowMs)
+    {
+        if (!gameActive)
+            tau = 0;   // menus: base weight, no pull
+        _tau = tau;
+        if (!_trackStarted)
+        {
+            _trackLoad = Math.Abs(tau);
+            _trackStarted = true;
+        }
+        _trackLoad = FfbEngine.LowPass(_trackLoad, Math.Abs(tau), TrackLoadHz, dt);
+        _ks = TrackStiffness(_trackLoad, _config);
+        _centre = TrackCentre(theta, tau, _ks, _config.HybridFadeBelow);
+        _fade = 1;
+        _offset = Math.Abs(theta - _centre);
+
+        sbyte c = WheelProtocol.ToSigned(_ks);
+        ConditionBlock? want = c <= 0 ? null : SpringBlock(c, _centre, _config.HybridSpringSaturation);
+        if (want != Spring && nowMs - _lastPublishMs >= TrackPublishIntervalMs - 0.5)
+        {
+            Spring = want;   // any change of 1 count or more
+            _lastPublishMs = nowMs;
+        }
+
+        // Optional fast detail through the constant: what the published
+        // spring does not give at this position, high-passed by nothing but
+        // the gain (default 0: no constant force at all).
+        double spring = SpringForce(Spring, theta);
+        double output = (tau - spring) * _config.HybridTrackResidualGain;
         if (_config.HybridLimitSum)
             output = Math.Clamp(output, -1 - spring, 1 - spring);
         _output = Math.Clamp(output, -1, 1);

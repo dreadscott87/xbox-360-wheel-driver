@@ -90,8 +90,13 @@ public sealed class BridgeRunner : IDisposable
         _wheelEffects = (backend as RawBackend)?.EffectOutput;
         _engine.NativeConditionsActive = _wheelEffects is not null && config.Ffb.NativeConditions;
         _engine.HybridActive = _wheelEffects is not null && config.Ffb.Mode == FfbMode.Hybrid;
+        _engine.HybridTrackUpdateHz = config.Ffb.HybridTrackUpdateHz;
         ModeDescription = config.Ffb.Mode == FfbMode.Direct
             ? "Direct (the game's whole force through the constant effect)"
+            : _engine.HybridActive && config.Ffb.HybridStyle == HybridStyle.Track
+                ? $"Hybrid Track: on-wheel spring (effect {EffectForceOutput.HybridSpringIndex}) re-centred every tick to give the game's force, " +
+                  $"stiffness {config.Ffb.HybridTrackBase:0.00} + {config.Ffb.HybridTrackLoadGain:0.00} x load (max 1.00), " +
+                  $"{config.Ffb.HybridTrackUpdateHz:0} blocks/s; constant x{config.Ffb.HybridTrackResidualGain:0.00}"
             : _engine.HybridActive
                 ? $"Hybrid: centring fitted and played as an on-wheel spring (effect {EffectForceOutput.HybridSpringIndex}, " +
                   $"gain {config.Ffb.HybridSpringGain:0.00}); residual x{config.Ffb.HybridResidualGain:0.00}" +
@@ -99,13 +104,13 @@ public sealed class BridgeRunner : IDisposable
                   " through the constant effect"
                 : "Hybrid needs raw effect mode (Backend Raw, RawForceMode Effect); running Direct";
         bool bridgeDampingAuto = config.Ffb.BridgeDamping is null;
-        config.Ffb.BridgeDamping ??= _wheelEffects is not null && config.Ffb.WheelDamper > 0
+        config.Ffb.BridgeDamping ??= _wheelEffects is not null && config.Ffb.WheelDamperInUse > 0
             ? 0.0 : FfbConfig.DefaultBridgeDamping;
         DampingDescription =
             (_wheelEffects is null
                 ? "on the wheel: n/a (needs raw effect mode)"
-                : config.Ffb.WheelDamper > 0
-                    ? $"on the wheel {config.Ffb.WheelDamper:0.00} (damper effect {EffectForceOutput.WheelDamperIndex})"
+                : config.Ffb.WheelDamperInUse > 0
+                    ? $"on the wheel {config.Ffb.WheelDamperInUse:0.00} (damper effect {EffectForceOutput.WheelDamperIndex})"
                     : "on the wheel off (Ffb.WheelDamper 0)") +
             (_wheelEffects is not null && config.Ffb.WheelFriction > 0
                 ? $", friction {config.Ffb.WheelFriction:0.00} (effect {EffectForceOutput.WheelFrictionIndex})" : "") +
@@ -205,7 +210,10 @@ public sealed class BridgeRunner : IDisposable
                         _wheelEffects.SetNativeConditions(n[0], n[1], n[2], n[3]);
                     }
                     if (_engine.HybridActive && _wheelEffects is not null)
+                    {
                         _wheelEffects.SetHybridSpring(_engine.HybridSpring);
+                        WatchTrackRate();
+                    }
                     _backend.SetForce(torque);
 
                     // Texture on the rumble motors, alongside the steering
@@ -489,8 +497,28 @@ public sealed class BridgeRunner : IDisposable
                       $"pkts {_engine.PacketCount}   ");
     }
 
+    private long _rejectionsSeen;
+
+    /// <summary>
+    /// Track sends spring blocks at up to 50 Hz. If the wheel starts
+    /// rejecting blocks, fall back to 25 Hz for the rest of the session.
+    /// </summary>
+    private void WatchTrackRate()
+    {
+        long rejections = _wheelEffects!.Rejections;
+        if (rejections > _rejectionsSeen && _config.Ffb.HybridStyle == HybridStyle.Track && _engine.HybridTrackUpdateHz > 25.5)
+        {
+            _engine.HybridTrackUpdateHz = 25;
+            Out.Line($"  The wheel rejected an effect block at {_config.Ffb.HybridTrackUpdateHz:0} spring updates/s; " +
+                     "dropping to 25/s for this session (set Ffb.HybridTrackUpdateHz 25 to start there).");
+        }
+        _rejectionsSeen = rejections;
+    }
+
     /// <summary>k, centre, offset, effective coefficient, residual constant force and the spring byte sent: "k 3.9 c0 +0.02 d 0.10 keff 1.12 res +0.10 spr 127".</summary>
-    internal static string HybridStatusText(in HybridStatus h) =>
+    internal static string HybridStatusText(in HybridStatus h) => h.Track
+        ? $"ks {h.Ks,4:0.00} c {h.Centre,5:+0.00;-0.00} tau {h.Tau,5:+0.00;-0.00} spr {h.SpringCoefficient,3} | "
+        :
         $"k {h.K,4:0.0}{(h.FitAccepted ? " " : "*")}c0 {h.Theta0,5:+0.00;-0.00} d {h.Offset,4:0.00} keff {h.KEff,4:0.00} " +
         $"res {h.Residual,5:+0.00;-0.00} " +
         $"spr {h.SpringCoefficient,3}{(h.Fade < 0.999 ? $"~{h.Fade:0.0}" : "")} | ";

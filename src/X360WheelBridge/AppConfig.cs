@@ -49,6 +49,16 @@ public enum FfbMode
     Hybrid,
 }
 
+/// <summary>How Hybrid mode builds its on-wheel spring (Ffb.HybridStyle).</summary>
+public enum HybridStyle
+{
+    /// <summary>A linear spring whose centre follows so it gives the game's torque at the rim.</summary>
+    Track,
+
+    /// <summary>An online fit of the game's centring law, played as the spring.</summary>
+    Fit,
+}
+
 public enum RumbleMode
 {
     /// <summary>Rumble motors stay silent; everything goes to the steering motor.</summary>
@@ -195,8 +205,14 @@ public sealed class FfbConfig
     /// loop delay and can stop the hands-off oscillation. 0..1 (coefficient
     /// 127 at 1.0); 0 turns it off. Bench measurements [x360tw] found the
     /// wheel's damper weak even at full, so 0.5-1.0 may be needed.
+    /// Not set (null): 1.0 for Hybrid Track (on hardware, 1.0 clearly
+    /// helped), else 0.3. See <see cref="WheelDamperInUse"/>.
     /// </summary>
-    public double WheelDamper { get; set; } = 0.3;
+    public double? WheelDamper { get; set; }
+
+    /// <summary>The on-wheel damper actually used: <see cref="WheelDamper"/>, or its mode default.</summary>
+    public double WheelDamperInUse =>
+        WheelDamper ?? (Mode == FfbMode.Hybrid && HybridStyle == HybridStyle.Track ? 1.0 : 0.3);
 
     /// <summary>
     /// Play the game's own condition effects (spring, damper, inertia,
@@ -220,6 +236,25 @@ public sealed class FfbConfig
     /// See Ffb/HybridForce.cs.
     /// </summary>
     public FfbMode Mode { get; set; } = FfbMode.Direct;
+
+    /// <summary>
+    /// Hybrid: Track (default) moves a linear on-wheel spring's centre every
+    /// tick so it gives the game's torque at the rim's position; Fit fits a
+    /// centring law and plays that (the first Hybrid design).
+    /// </summary>
+    public HybridStyle HybridStyle { get; set; } = HybridStyle.Track;
+
+    /// <summary>Hybrid Track: stiffness with no game force, 0..1 (1 = 7F). Menus get this much weight.</summary>
+    public double HybridTrackBase { get; set; } = 0.1;
+
+    /// <summary>Hybrid Track: stiffness added per unit of smoothed game force; base + this x |force|, capped at 1.</summary>
+    public double HybridTrackLoadGain { get; set; } = 1.2;
+
+    /// <summary>Hybrid Track: game force minus what the spring gives, sent as constant force x this. 0 = none.</summary>
+    public double HybridTrackResidualGain { get; set; } = 0.0;
+
+    /// <summary>Hybrid Track: spring blocks per second, at most 50; drops to 25 by itself if the wheel rejects blocks.</summary>
+    public double HybridTrackUpdateHz { get; set; } = 50.0;
 
     /// <summary>Hybrid: on-wheel spring coefficient = fitted k x this (capped at 7F). 0 = no spring.</summary>
     public double HybridSpringGain { get; set; } = 1.0;
@@ -578,9 +613,14 @@ public sealed class AppConfig
         Ffb.OutputSmoothing = Math.Clamp(Ffb.OutputSmoothing, 0.0, 0.95);
         if (Ffb.BridgeDamping is { } bd)
             Ffb.BridgeDamping = Math.Clamp(bd, 0.0, 2.0);
-        Ffb.WheelDamper = Math.Clamp(Ffb.WheelDamper, 0.0, 1.0);
+        if (Ffb.WheelDamper is { } wd)
+            Ffb.WheelDamper = Math.Clamp(wd, 0.0, 1.0);
         Ffb.WheelFriction = Math.Clamp(Ffb.WheelFriction, 0.0, 1.0);
         Ffb.HybridSpringGain = Math.Clamp(Ffb.HybridSpringGain, 0.0, 4.0);
+        Ffb.HybridTrackBase = Math.Clamp(Ffb.HybridTrackBase, 0.0, 1.0);
+        Ffb.HybridTrackLoadGain = Math.Clamp(Ffb.HybridTrackLoadGain, 0.0, 4.0);
+        Ffb.HybridTrackResidualGain = Math.Clamp(Ffb.HybridTrackResidualGain, 0.0, 1.0);
+        Ffb.HybridTrackUpdateHz = Math.Clamp(Ffb.HybridTrackUpdateHz, 5.0, 50.0);
         Ffb.HybridProgressive = Math.Clamp(Ffb.HybridProgressive, 0.0, 10.0);
         Ffb.HybridProgressiveExp = Math.Clamp(Ffb.HybridProgressiveExp, 0.5, 5.0);
         Ffb.HybridProgressiveRef = Math.Clamp(Ffb.HybridProgressiveRef, 0.05, 1.0);
