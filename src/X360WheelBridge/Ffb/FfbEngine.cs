@@ -146,9 +146,12 @@ public sealed class FfbEngine
         e.DurationMs = r.Duration == 0xFFFF ? -1 : r.Duration;
         e.Gain = r.Gain / 255.0;
         e.Polar = r.Polar != 0;
-        e.Direction = r.Direction;
-        e.DirX = unchecked((sbyte)r.Direction);
-        e.DirY = unchecked((sbyte)r.DirY);
+        // vJoy 2.2: polar direction is 0..0x7FFF over 360 degrees; the engine
+        // keeps the HID 0..255 scale. Cartesian components are 16-bit signed
+        // and only their sign matters for a one-axis wheel.
+        e.Direction = (byte)(((r.Direction & 0x7FFF) * 256 / 0x8000) & 0xFF);
+        e.DirX = (sbyte)(Math.Sign(unchecked((short)r.Direction)) * 127);
+        e.DirY = (sbyte)(Math.Sign(unchecked((short)r.DirY)) * 127);
 
         Verbose($"ffb: effect {r.EffectBlockIndex} = {r.EffectType}, " +
                 $"dur={(e.DurationMs < 0 ? "inf" : e.DurationMs + "ms")}, " +
