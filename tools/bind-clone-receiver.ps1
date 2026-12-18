@@ -26,11 +26,14 @@
     No INF is created or modified, test signing is not touched, and no other
     device is affected.
 
-    Raw mode needs no DeviceInterfaceGUIDs registry value: the bridge
-    (Native/WinUsb.cs) opens the receiver through GUID_DEVINTERFACE_USB_DEVICE,
-    which the USB hub registers for every device whatever its driver. After a
-    WinUSB install the script opens that exact path with WinUsb_Initialize to
-    prove it.
+    In-box winusb.inf registers no device interface by itself, and the hub's
+    GUID_DEVINTERFACE_USB_DEVICE path cannot be used with WinUsb_Initialize
+    (it belongs to the hub's PDO). So -Driver WinUSB also writes the device's
+    Device Parameters\DeviceInterfaceGUIDs = the project's WinUSB interface
+    GUID {7E1C4F2A-3B60-4E5D-9A21-5C0F1B8D2E47} (what Zadig/libwdi do with a
+    random GUID), restarts the device if needed, and then opens that interface
+    with CreateFile + WinUsb_Initialize, exactly as the bridge's raw mode does.
+    -Driver Xusb removes the value again.
 
 .PARAMETER Driver
     Xusb (default): the Microsoft Xbox 360 receiver driver.
@@ -67,6 +70,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# The project's WinUSB device interface GUID. Must match
+# WinUsb.BridgeInterfaceGuid in src/X360WheelBridge/Native/WinUsb.cs.
+$BridgeInterfaceGuid = '{7E1C4F2A-3B60-4E5D-9A21-5C0F1B8D2E47}'
 
 function Write-Good([string]$Text) { Write-Host "  [ ok ] $Text" -ForegroundColor Green }
 function Write-Bad([string]$Text)  { Write-Host "  [fail] $Text" -ForegroundColor Red }
@@ -128,7 +135,6 @@ if ($InstanceId -notlike 'USB\VID_045E&PID_*') {
     Write-Bad "Refusing: $InstanceId is not a USB\VID_045E device."
     exit 1
 }
-$vidPid = ($InstanceId -split '\\')[1]   # e.g. VID_045E&PID_0291
 
 function Get-DevProp([string]$Id, [string]$Key) {
     try { (Get-PnpDeviceProperty -InstanceId $Id -KeyName $Key -ErrorAction Stop).Data } catch { $null }
@@ -447,19 +453,20 @@ public static class XusbBinder {
         }
     }
 
-    // Does what RawBackend.Open does: find the GUID_DEVINTERFACE_USB_DEVICE
-    // path containing vidPid (e.g. "vid_045e&pid_0291"), CreateFile it and
+    // Does what RawBackend.Open does: find the device interface of class
+    // interfaceGuid belonging to instanceId, CreateFile it and
     // WinUsb_Initialize it. Returns null on success, else the reason.
-    public static string ProbeWinUsb(string vidPid) {
-        Guid usbDevice = new Guid("A5DCBF10-6530-11D2-901F-00C04FB951ED");
-        IntPtr set = SetupDiGetClassDevsW(ref usbDevice, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    public static string ProbeWinUsb(string instanceId, string interfaceGuid) {
+        Guid cls = new Guid(interfaceGuid);
+        string needle = instanceId.Replace('\\', '#');
+        IntPtr set = SetupDiGetClassDevsW(ref cls, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
         if (set == INVALID_HANDLE) return Fail("SetupDiGetClassDevs").Message;
         string path = null;
         try {
             for (uint i = 0; path == null; i++) {
                 SP_DEVICE_INTERFACE_DATA d = new SP_DEVICE_INTERFACE_DATA();
                 d.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVICE_INTERFACE_DATA));
-                if (!SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref usbDevice, i, ref d)) break;
+                if (!SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref cls, i, ref d)) break;
                 uint required;
                 SetupDiGetDeviceInterfaceDetailW(set, ref d, IntPtr.Zero, 0, out required, IntPtr.Zero);
                 if (required == 0) continue;
@@ -469,7 +476,7 @@ public static class XusbBinder {
                     uint dummy;
                     if (!SetupDiGetDeviceInterfaceDetailW(set, ref d, buf, required, out dummy, IntPtr.Zero)) continue;
                     string p = Marshal.PtrToStringUni(IntPtr.Add(buf, 4));
-                    if (p != null && p.IndexOf(vidPid, StringComparison.OrdinalIgnoreCase) >= 0) path = p;
+                    if (p != null && p.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) path = p;
                 } finally {
                     Marshal.FreeHGlobal(buf);
                 }
@@ -477,7 +484,7 @@ public static class XusbBinder {
         } finally {
             SetupDiDestroyDeviceInfoList(set);
         }
-        if (path == null) return "no GUID_DEVINTERFACE_USB_DEVICE path for " + vidPid;
+        if (path == null) return "no " + cls.ToString("B") + " interface is present for " + instanceId;
 
         IntPtr h = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
         if (h == INVALID_HANDLE) return Fail("CreateFile(" + path + ")").Message;
@@ -495,15 +502,75 @@ public static class XusbBinder {
 
 if (-not ('XusbBinder' -as [type])) { Add-Type -TypeDefinition $source -Language CSharp }
 
-# Already there? Only skip when the right service is running and, for WinUSB,
-# the bridge's path actually opens.
-if (-not $Force -and $dev.Status -eq 'OK' -and $service -eq $targetService) {
-    $ok = $true
-    if ($Driver -eq 'WinUSB') { $ok = ($null -eq [XusbBinder]::ProbeWinUsb($vidPid)) }
-    if ($ok) {
-        Write-Good "Already bound to $targetName. Nothing to do (use -Force to reinstall)."
-        exit 0
+# --- DeviceInterfaceGUIDs -----------------------------------------------------
+
+$devParams = "HKLM:\SYSTEM\CurrentControlSet\Enum\$InstanceId\Device Parameters"
+
+function Get-InterfaceGuids {
+    try { @((Get-ItemProperty -LiteralPath $devParams -Name DeviceInterfaceGUIDs -ErrorAction Stop).DeviceInterfaceGUIDs) }
+    catch { @() }
+}
+
+function Set-BridgeInterfaceGuid {
+    if (-not (Test-Path -LiteralPath $devParams)) { New-Item -Path $devParams -Force | Out-Null }
+    New-ItemProperty -LiteralPath $devParams -Name DeviceInterfaceGUIDs -PropertyType MultiString `
+        -Value @($BridgeInterfaceGuid) -Force | Out-Null
+}
+
+function Restart-Receiver {
+    & pnputil.exe /restart-device "$InstanceId" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        # Older pnputil without /restart-device.
+        Disable-PnpDevice -InstanceId $InstanceId -Confirm:$false
+        Enable-PnpDevice -InstanceId $InstanceId -Confirm:$false
     }
+    Start-Sleep -Seconds 2
+}
+
+# Opens the bridge interface like raw mode; on failure restarts the device once
+# (WinUSB only reads DeviceInterfaceGUIDs when it starts) and tries again.
+# Returns $null on success, else the reason.
+function Test-RawOpen {
+    $why = [XusbBinder]::ProbeWinUsb($InstanceId, $BridgeInterfaceGuid)
+    if ($null -eq $why) { return $null }
+    Write-Info "Open check: $why"
+    Write-Info 'Restarting the device so WinUSB picks up DeviceInterfaceGUIDs...'
+    Restart-Receiver
+    return [XusbBinder]::ProbeWinUsb($InstanceId, $BridgeInterfaceGuid)
+}
+
+$guidsNow = Get-InterfaceGuids
+Write-Info "Interface GUIDs: $(if ($guidsNow.Count) { $guidsNow -join ', ' } else { 'none' })"
+
+# Already on the requested driver? Then only the interface GUID may need fixing.
+if (-not $Force -and $dev.Status -eq 'OK' -and $service -eq $targetService) {
+    if ($Driver -eq 'WinUSB') {
+        if ($WhatIf) {
+            Write-Good "Already bound to $targetName. A real run would make sure DeviceInterfaceGUIDs = $BridgeInterfaceGuid and test the open."
+            exit 0
+        }
+        if (-not ($guidsNow -contains $BridgeInterfaceGuid)) {
+            Write-Info "Setting DeviceInterfaceGUIDs = $BridgeInterfaceGuid"
+            Set-BridgeInterfaceGuid
+        }
+        $why = Test-RawOpen
+        if ($null -eq $why) {
+            Write-Good "Already bound to $targetName, and the receiver opens the way raw mode does."
+            exit 0
+        }
+        Write-Bad "Bound to WinUSB, but raw mode still cannot open it: $why"
+        exit 1
+    }
+    if ($guidsNow.Count -gt 0) {
+        if ($WhatIf) {
+            Write-Good "Already bound to $targetName. A real run would remove the leftover DeviceInterfaceGUIDs value."
+            exit 0
+        }
+        Remove-ItemProperty -LiteralPath $devParams -Name DeviceInterfaceGUIDs -ErrorAction SilentlyContinue
+        Write-Info 'Removed the leftover DeviceInterfaceGUIDs value.'
+    }
+    Write-Good "Already bound to $targetName. Nothing to do (use -Force to reinstall)."
+    exit 0
 }
 
 Write-Host ''
@@ -532,8 +599,23 @@ if (-not $result.Chosen) {
 }
 
 if ($WhatIf) {
+    if ($Driver -eq 'WinUSB') {
+        Write-Info "A real run also sets DeviceInterfaceGUIDs = $BridgeInterfaceGuid for this device."
+    } elseif ($guidsNow.Count -gt 0) {
+        Write-Info 'A real run also removes the DeviceInterfaceGUIDs value.'
+    }
     Write-Good "Would install '$($result.Chosen.Description)' on $InstanceId. Nothing was changed."
     exit 0
+}
+
+# WinUSB reads DeviceInterfaceGUIDs when it starts; xusb22 ignores it, so it
+# is removed on the way back to keep the device as Windows would have it.
+if ($Driver -eq 'WinUSB') {
+    Write-Info "Setting DeviceInterfaceGUIDs = $BridgeInterfaceGuid"
+    Set-BridgeInterfaceGuid
+} elseif ($guidsNow.Count -gt 0) {
+    Remove-ItemProperty -LiteralPath $devParams -Name DeviceInterfaceGUIDs -ErrorAction SilentlyContinue
+    Write-Info 'Removed the DeviceInterfaceGUIDs value.'
 }
 
 Start-Sleep -Seconds 2
@@ -557,9 +639,11 @@ if ($after.Status -ne 'OK') {
 }
 
 if ($Driver -eq 'WinUSB') {
-    $probe = [XusbBinder]::ProbeWinUsb($vidPid)
+    # Set it again in case the install recreated the key, then open.
+    if (-not ((Get-InterfaceGuids) -contains $BridgeInterfaceGuid)) { Set-BridgeInterfaceGuid }
+    $probe = Test-RawOpen
     if ($probe) {
-        Write-Bad "Bound to WinUSB, but the path the bridge uses does not open: $probe"
+        Write-Bad "Bound to WinUSB, but raw mode cannot open it: $probe"
         exit 1
     }
     Write-Good 'Receiver is on WinUSB and opens the way the bridge does. Next: x360wheel info, then monitor --backend Raw.'

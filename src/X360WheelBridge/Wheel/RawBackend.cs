@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using X360WheelBridge.Native;
 
@@ -73,23 +75,64 @@ public sealed class RawBackend : IWheelBackend
 
     // -----------------------------------------------------------------------
 
-    /// <summary>Device interface paths of every attached Xbox 360 receiver.</summary>
-    public static List<(string Path, string Name)> FindReceivers()
+    /// <summary>
+    /// Every plugged-in Xbox 360 receiver, with its driver and, if WinUSB
+    /// exposes one, the device interface path raw mode opens.
+    /// </summary>
+    /// <remarks>
+    /// The hub's GUID_DEVINTERFACE_USB_DEVICE interface says which receivers
+    /// are present but cannot be opened with WinUSB. The openable path is the
+    /// interface WinUSB registers from the device's DeviceInterfaceGUIDs value:
+    /// the project GUID written by tools/bind-clone-receiver.ps1, or whatever
+    /// GUID Zadig/libwdi generated for its install.
+    /// </remarks>
+    public static List<ReceiverDevice> FindReceivers()
     {
-        var found = new List<(string, string)>();
-        foreach (string path in WinUsb.EnumerateUsbDevicePaths())
+        var instances = new List<(string Id, string Name)>();
+        void Collect(Guid interfaceGuid)
         {
-            string lower = path.ToLowerInvariant();
-            foreach (var (vid, pid, name) in KnownReceivers)
+            foreach (string path in WinUsb.EnumerateInterfacePaths(interfaceGuid))
             {
-                if (lower.Contains($"vid_{vid:x4}&pid_{pid:x4}"))
-                {
-                    found.Add((path, name));
-                    break;
-                }
+                string? name = KnownReceiverName(path);
+                string? id = name is null ? null : WinUsb.InstanceIdFromPath(path);
+                if (id is not null && !instances.Exists(x => x.Id.Equals(id, StringComparison.OrdinalIgnoreCase)))
+                    instances.Add((id, name!));
             }
         }
+        Collect(WinUsb.UsbDeviceInterface);
+        Collect(WinUsb.BridgeInterfaceGuid);
+
+        var found = new List<ReceiverDevice>();
+        foreach (var (id, name) in instances)
+        {
+            var registered = WinUsb.ReadDeviceInterfaceGuids(id);
+            var candidates = new List<Guid> { WinUsb.BridgeInterfaceGuid };
+            foreach (Guid g in registered)
+                if (g != WinUsb.UsbDeviceInterface && !candidates.Contains(g))
+                    candidates.Add(g);
+
+            string needle = id.Replace('\\', '#').ToLowerInvariant();
+            string? winUsbPath = null;
+            foreach (Guid g in candidates)
+            {
+                winUsbPath = WinUsb.EnumerateInterfacePaths(g)
+                    .FirstOrDefault(p => p.ToLowerInvariant().Contains(needle));
+                if (winUsbPath is not null)
+                    break;
+            }
+
+            found.Add(new ReceiverDevice(id, name, WinUsb.ReadService(id), registered, winUsbPath));
+        }
         return found;
+    }
+
+    private static string? KnownReceiverName(string path)
+    {
+        string lower = path.ToLowerInvariant();
+        foreach (var (vid, pid, name) in KnownReceivers)
+            if (lower.Contains($"vid_{vid:x4}&pid_{pid:x4}"))
+                return name;
+        return null;
     }
 
     /// <summary>
@@ -106,20 +149,30 @@ public sealed class RawBackend : IWheelBackend
         }
 
         var problems = new List<string>();
-        foreach (var (path, name) in receivers)
+        foreach (var receiver in receivers)
         {
-            var device = WinUsb.Open(path);
+            string name = receiver.Name;
+            if (receiver.WinUsbPath is null)
+            {
+                problems.Add($"{name}: {receiver.Diagnose()}");
+                continue;
+            }
+
+            var device = WinUsb.Open(receiver.WinUsbPath);
             if (device.IsInvalid)
             {
-                problems.Add($"{name}: could not open the device (is it in use by another process?)");
+                int err = Marshal.GetLastPInvokeError();
+                problems.Add($"{name}: could not open {receiver.WinUsbPath}: {new Win32Exception(err).Message} " +
+                             $"(0x{err:X8}). Is another program using it?");
                 continue;
             }
 
             if (!WinUsb.Initialize(device, out IntPtr root))
             {
+                int err = Marshal.GetLastPInvokeError();
                 device.Dispose();
-                problems.Add($"{name}: WinUSB refused the device. It is still bound to the in-box " +
-                             "xusb22 driver - rebind it to WinUSB first (see README: raw mode setup).");
+                problems.Add($"{name}: WinUsb_Initialize failed on {receiver.WinUsbPath}: " +
+                             $"{new Win32Exception(err).Message} (0x{err:X8}). Service: {receiver.Service ?? "none"}.");
                 continue;
             }
 
@@ -327,5 +380,37 @@ public sealed class RawBackend : IWheelBackend
             throw new FormatException("The force packet template contains neither {L} nor {R}.");
 
         return (bytes, leftIndex, rightIndex);
+    }
+}
+
+/// <summary>A plugged-in receiver as raw mode sees it.</summary>
+/// <param name="InstanceId">Device instance ID, e.g. USB\VID_045E&amp;PID_0291\6&amp;2F985C08&amp;0&amp;13.</param>
+/// <param name="Service">Function driver service (xusb22, WINUSB, ...), or null if none.</param>
+/// <param name="RegisteredGuids">Its Device Parameters\DeviceInterfaceGUIDs.</param>
+/// <param name="WinUsbPath">The WinUSB interface path to open, or null if there is none.</param>
+public sealed record ReceiverDevice(
+    string InstanceId, string Name, string? Service, IReadOnlyList<Guid> RegisteredGuids, string? WinUsbPath)
+{
+    private const string BindScript = @"tools\bind-clone-receiver.ps1 -Driver WinUSB";
+
+    /// <summary>Why there is no WinUSB path to open, in terms of what to do about it.</summary>
+    public string Diagnose()
+    {
+        string service = Service ?? "";
+        if (service.Equals("WinUSB", StringComparison.OrdinalIgnoreCase))
+        {
+            return RegisteredGuids.Count == 0
+                ? "bound to WinUSB, but the device has no DeviceInterfaceGUIDs value, so WinUSB exposes " +
+                  $"no interface to open. Run {BindScript} (it sets the value and restarts the device)."
+                : "bound to WinUSB with DeviceInterfaceGUIDs " +
+                  string.Join(", ", RegisteredGuids.Select(g => g.ToString("B"))) +
+                  $", but no such interface is present. Restart the device (pnputil /restart-device \"{InstanceId}\"), " +
+                  $"replug it, or run {BindScript}.";
+        }
+        if (service.Equals("xusb22", StringComparison.OrdinalIgnoreCase))
+            return $"bound to the in-box xusb22 (XInput) driver, not WinUSB. Switch with {BindScript} (or Zadig) - see README: Raw mode.";
+        if (service.Length == 0)
+            return $"has no driver installed. Run {BindScript}.";
+        return $"bound to the '{service}' driver, not WinUSB. Switch with {BindScript} (or Zadig).";
     }
 }

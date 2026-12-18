@@ -254,13 +254,25 @@ To switch over without extra software, from an elevated PowerShell:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\bind-clone-receiver.ps1 -Driver WinUSB
 ```
 
-It binds the in-box WinUSB driver (works for genuine and clone receivers) and
-checks the receiver opens the way raw mode needs. Or use
-[Zadig](https://zadig.akeo.ie): Options → List All Devices, select the Xbox 360
-Wireless Receiver, choose **WinUSB**, Replace Driver.
+It binds the in-box WinUSB driver (works for genuine and clone receivers),
+gives the device the project's WinUSB interface GUID
+`{7E1C4F2A-3B60-4E5D-9A21-5C0F1B8D2E47}` and checks the receiver opens the way
+raw mode needs. Or use [Zadig](https://zadig.akeo.ie): Options → List All
+Devices, select the Xbox 360 Wireless Receiver, choose **WinUSB**, Replace
+Driver.
 
-To switch back, run the same script without `-Driver`, or: Device Manager → the receiver → Update driver → Browse → Let me
-pick → Xbox 360 Peripherals → Xbox 360 Wireless Receiver for Windows.
+In-box WinUSB only exposes something to open when the device's
+`Device Parameters\DeviceInterfaceGUIDs` registry value names an interface
+GUID; the hub's generic USB device interface cannot be used with WinUSB. Zadig
+writes a random GUID there and the script writes the project's one. Raw mode
+looks for the project GUID and for whatever GUIDs that value lists, so either
+route works. `x360wheel info` shows the receiver's driver, interface GUIDs and
+the WinUSB path it found.
+
+To switch back, run the same script without `-Driver` (it also removes the
+`DeviceInterfaceGUIDs` value), or: Device Manager → the receiver → Update
+driver → Browse → Let me pick → Xbox 360 Peripherals → Xbox 360 Wireless
+Receiver for Windows.
 
 `tools\wheel-setup.ps1 -Raw` prints this too, and reports which driver is
 currently bound.

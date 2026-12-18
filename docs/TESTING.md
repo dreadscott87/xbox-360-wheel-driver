@@ -218,11 +218,17 @@ That is the expected outcome, and the point at which raw mode earns its keep.
    powershell -NoProfile -ExecutionPolicy Bypass -File tools\bind-clone-receiver.ps1 -Driver WinUSB
    ```
 
-   That binds the in-box `winusb.inf` "WinUsb Device" entry and then opens the
+   That binds the in-box `winusb.inf` "WinUsb Device" entry, sets the device's
+   `DeviceInterfaceGUIDs` to the project's WinUSB interface GUID
+   `{7E1C4F2A-3B60-4E5D-9A21-5C0F1B8D2E47}` (without it in-box WinUSB exposes
+   nothing to open), restarts the device if needed, and then opens the
    receiver exactly the way raw mode does, so a green result means step 2 will
    pass. Alternatively use [Zadig](https://zadig.akeo.ie) (Options → List All
-   Devices → the receiver → WinUSB → Replace Driver).
+   Devices → the receiver → WinUSB → Replace Driver); raw mode also finds the
+   GUID Zadig generates.
 2. `.\x360wheel.exe info` — it should now report WinUSB access as available.
+   If not, it says why: still on xusb22, or on WinUSB but with no interface
+   GUID (re-run the script above).
 3. `.\x360wheel.exe monitor --backend Raw` — confirm input still works. If it
    does, the raw protocol decode is correct and the output side can be trusted
    to reach the wheel.
@@ -244,6 +250,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\bind-clone-receiver.ps
 ```
 
 puts the receiver back on the Xbox 360 driver from WinUSB (or from no driver at
-all). By hand: Device Manager → the receiver → Update driver → Browse → Let me pick → Xbox 360
+all) and removes the `DeviceInterfaceGUIDs` value. By hand: Device Manager → the receiver → Update driver → Browse → Let me pick → Xbox 360
 Peripherals → Xbox 360 Wireless Receiver for Windows. Or uninstall the device
 with "delete the driver software" ticked and re-plug it.

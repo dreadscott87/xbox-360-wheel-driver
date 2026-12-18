@@ -7,13 +7,27 @@ namespace X360WheelBridge.Native;
 /// Minimal SetupAPI + WinUSB binding: enough to enumerate USB devices, open
 /// the Xbox 360 wireless receiver, and move interrupt packets in both
 /// directions. Only used by the raw backend, which needs the receiver bound to
-/// WinUSB rather than to the in-box xusb22 driver.
+/// WinUSB rather than to the in-box xusb22 driver, with a device interface
+/// GUID registered (see <see cref="BridgeInterfaceGuid"/>).
 /// </summary>
 internal static class WinUsb
 {
-    // GUID_DEVINTERFACE_USB_DEVICE: registered by the USB stack for every USB
-    // device, whatever function driver is loaded on top.
-    private static readonly Guid UsbDeviceInterface =
+    /// <summary>
+    /// The project's WinUSB device interface GUID. In-box winusb.inf registers
+    /// no interface of its own: WinUSB only exposes one when the device's
+    /// <c>Device Parameters\DeviceInterfaceGUIDs</c> value names a GUID.
+    /// tools/bind-clone-receiver.ps1 -Driver WinUSB writes this one.
+    /// </summary>
+    public static readonly Guid BridgeInterfaceGuid =
+        new("7E1C4F2A-3B60-4E5D-9A21-5C0F1B8D2E47");
+
+    /// <summary>
+    /// GUID_DEVINTERFACE_USB_DEVICE: registered by the USB hub for every USB
+    /// device, whatever function driver is loaded on top. It belongs to the
+    /// hub's PDO, so WinUsb_Initialize on it fails (ERROR_INVALID_HANDLE).
+    /// Used only to see which devices are plugged in, never to open one.
+    /// </summary>
+    public static readonly Guid UsbDeviceInterface =
         new("A5DCBF10-6530-11D2-901F-00C04FB951ED");
 
     private const int DIGCF_PRESENT = 0x02;
@@ -125,10 +139,10 @@ internal static class WinUsb
     private const uint PIPE_TRANSFER_TIMEOUT = 0x03;
     private const uint RAW_IO = 0x07;
 
-    /// <summary>Device interface paths of every present USB device.</summary>
-    public static IEnumerable<string> EnumerateUsbDevicePaths()
+    /// <summary>Paths of every present device interface of class <paramref name="interfaceGuid"/>.</summary>
+    public static IEnumerable<string> EnumerateInterfacePaths(Guid interfaceGuid)
     {
-        var guid = UsbDeviceInterface;
+        var guid = interfaceGuid;
         IntPtr set = SetupDiGetClassDevs(ref guid, IntPtr.Zero, IntPtr.Zero,
             DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
         if (set == IntPtr.Zero || set == new IntPtr(-1))
@@ -186,6 +200,69 @@ internal static class WinUsb
 
     public static bool Initialize(SafeFileHandle device, out IntPtr handle)
         => WinUsb_Initialize(device, out handle);
+
+    /// <summary>
+    /// Turns a device interface path (<c>\\?\usb#vid_045e&amp;pid_0291#6&amp;2f98...#{guid}</c>)
+    /// into its device instance ID (<c>USB\VID_045E&amp;PID_0291\6&amp;2F98...</c>).
+    /// </summary>
+    public static string? InstanceIdFromPath(string path)
+    {
+        string p = path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+        int guidStart = p.LastIndexOf("#{", StringComparison.Ordinal);
+        if (guidStart < 0)
+            return null;
+        return p[..guidStart].Replace('#', '\\').ToUpperInvariant();
+    }
+
+    /// <summary>
+    /// The interface GUIDs a device's driver was told to register, from
+    /// <c>Device Parameters\DeviceInterfaceGUIDs</c> (REG_MULTI_SZ; written by
+    /// the bind script, Zadig/libwdi and most WinUSB INFs) or the singular
+    /// <c>DeviceInterfaceGUID</c> some installers use. Empty if none or unreadable.
+    /// </summary>
+    public static List<Guid> ReadDeviceInterfaceGuids(string instanceId)
+    {
+        var result = new List<Guid>();
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                $@"SYSTEM\CurrentControlSet\Enum\{instanceId}\Device Parameters");
+            if (key is null)
+                return result;
+
+            var values = new List<string>();
+            if (key.GetValue("DeviceInterfaceGUIDs") is string[] many)
+                values.AddRange(many);
+            else if (key.GetValue("DeviceInterfaceGUIDs") is string oneOfMany)
+                values.Add(oneOfMany);
+            if (key.GetValue("DeviceInterfaceGUID") is string one)
+                values.Add(one);
+
+            foreach (string v in values)
+                if (Guid.TryParse(v.Trim(), out Guid g) && !result.Contains(g))
+                    result.Add(g);
+        }
+        catch (Exception)
+        {
+            // Unreadable registry is not fatal: the bridge GUID is tried anyway.
+        }
+        return result;
+    }
+
+    /// <summary>The device's function driver service name (e.g. xusb22, WINUSB), or null.</summary>
+    public static string? ReadService(string instanceId)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                $@"SYSTEM\CurrentControlSet\Enum\{instanceId}");
+            return key?.GetValue("Service") as string;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
     public static bool GetAssociatedInterface(IntPtr handle, byte index, out IntPtr associated)
         => WinUsb_GetAssociatedInterface(handle, index, out associated);

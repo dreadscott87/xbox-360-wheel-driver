@@ -68,10 +68,14 @@ public static class Commands
             return;
         }
 
-        foreach (var (path, name) in receivers)
+        foreach (var r in receivers)
         {
-            Console.WriteLine($"  {name}");
-            Console.WriteLine($"    {path}");
+            Console.WriteLine($"  {r.Name}");
+            Console.WriteLine($"    Instance:  {r.InstanceId}");
+            Console.WriteLine($"    Driver:    {r.Service ?? "none"}");
+            if (r.RegisteredGuids.Count > 0)
+                Console.WriteLine($"    Interface GUIDs: {string.Join(", ", r.RegisteredGuids.Select(g => g.ToString("B")))}");
+            Console.WriteLine($"    WinUSB path: {r.WinUsbPath ?? "none"}");
         }
 
         Console.WriteLine();
