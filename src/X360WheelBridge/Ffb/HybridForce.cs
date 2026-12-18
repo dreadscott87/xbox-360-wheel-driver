@@ -1,0 +1,243 @@
+using X360WheelBridge.Wheel;
+
+namespace X360WheelBridge.Ffb;
+
+/// <summary>
+/// Ffb.Mode = Hybrid: splits the game's force into a centring spring that the
+/// wheel plays itself (no loop delay) and a residual that goes through the
+/// constant-force path as before.
+/// </summary>
+/// <remarks>
+/// Why: the game's centring force reaches the rim through wheel -> radio ->
+/// PC -> game -> PC -> radio -> wheel. With EVO's stiffness (about k = 4:
+/// full force at a quarter lock) that delay turns centring into a 5 Hz limit
+/// cycle, and no damper small enough to drive through can stop it. A spring
+/// played by the wheel from its own position has no delay, so it can be as
+/// stiff as the game asks without looping.
+///
+/// Per FFB tick:
+/// 1. Fit tau = -k (theta - theta0) online (<see cref="CentringModel"/>),
+///    from theta delayed by Ffb.HybridFitLagMs (the game answers a position
+///    it saw a little earlier) and both signals low-passed alike at 3 Hz,
+///    which keeps the quasi-static law and drops the loop's own wobble.
+/// 2. An accepted fit, smoothed, becomes the on-wheel spring: coefficient
+///    k x Ffb.HybridSpringGain (capped at 7F), centre theta0. Published at
+///    most 25 times a second and only on a change of 2 counts or more (or a
+///    smaller one that has stood for 200 ms), to keep the radio quiet.
+/// 3. The spring fades out over 400 ms when the game's force is about zero
+///    (in the pits, stationary, menus) or no effect plays, so the wheel is
+///    not stiff out of the car.
+/// 4. Residual: the game torque minus the share of it the published spring
+///    is expected to produce, low-passed at Ffb.HybridResidualFilterHz and
+///    scaled by Ffb.HybridResidualGain. It still carries cornering load that
+///    the spring's centre does not, kerbs and slides.
+/// 5. With Ffb.HybridLimitSum the residual is clamped so spring + constant
+///    stays within one effect's full scale: how the wheel sums effects, and
+///    whether it clips or wraps past 127, is not known (PROTOCOL.md 4.0.10).
+///
+/// Assumption, unverified: the wheel's spring is linear like DirectInput's,
+/// coefficient 7F giving full force at full lock offset, and centre 7F at
+/// full right lock. If the spring is stiffer than that, lower
+/// Ffb.HybridSpringGain.
+/// </remarks>
+public sealed class HybridForce
+{
+    private const double FitFilterHz = 3.0;
+    private const double ModelSmoothingHz = 2.0;
+    private const double EnvelopeHz = 1.0;
+    private const double FadeMs = 400.0;
+    private const double PublishIntervalMs = 40.0;   // 25 Hz
+    private const double SmallChangeHoldMs = 200.0;
+    private const int SignificantCounts = 2;
+
+    private readonly FfbConfig _config;
+    private readonly CentringModel _model;
+    private readonly (double Ms, double Theta)[] _history = new (double, double)[64];
+    private int _historyCount, _historyHead;
+
+    private bool _started;
+    private double _fitTheta, _fitTau, _envelope, _fade;
+    private bool _haveModel;
+    private double _k, _theta0;
+    private double _residual, _output;
+    private double _lastPublishMs = double.NegativeInfinity;
+    private double _pendingSinceMs = double.NaN;
+
+    public HybridForce(FfbConfig config)
+    {
+        _config = config;
+        _model = new CentringModel(config.HybridWindowMs);
+    }
+
+    /// <summary>The spring the wheel should play now, or null for none.</summary>
+    public ConditionBlock? Spring { get; private set; }
+
+    public CentringModel Model => _model;
+
+    /// <summary>Smoothed model in use (0 until a fit has been accepted).</summary>
+    public double K => _haveModel ? _k : 0;
+    public double Theta0 => _haveModel ? _theta0 : 0;
+    public double Fade => _fade;
+    /// <summary>Constant-force output of the last tick (after gain, filter and the sum limit).</summary>
+    public double Residual => _output;
+    public sbyte SpringCoefficient => Spring?.RightCoeff ?? 0;
+
+    public void Reset()
+    {
+        _model.Reset();
+        _historyCount = _historyHead = 0;
+        _started = _haveModel = false;
+        _fitTheta = _fitTau = _envelope = _fade = 0;
+        _k = _theta0 = _residual = _output = 0;
+        Spring = null;
+        _lastPublishMs = double.NegativeInfinity;
+        _pendingSinceMs = double.NaN;
+    }
+
+    /// <summary>
+    /// One FFB tick. <paramref name="tau"/>: the game's torque in the wheel's
+    /// frame (+ = rim right = + position), after InvertForce and gains.
+    /// <paramref name="gameActive"/>: any game effect is playing. Returns the
+    /// constant force to send.
+    /// </summary>
+    public double Update(double tau, double theta, bool gameActive, double dt, double nowMs)
+    {
+        Remember(nowMs, theta);
+        double lagged = ThetaAt(nowMs - _config.HybridFitLagMs);
+        if (!_started)
+        {
+            _fitTheta = lagged;
+            _fitTau = tau;
+            _started = true;
+        }
+        _fitTheta = FfbEngine.LowPass(_fitTheta, lagged, FitFilterHz, dt);
+        _fitTau = FfbEngine.LowPass(_fitTau, tau, FitFilterHz, dt);
+        _envelope = FfbEngine.LowPass(_envelope, Math.Abs(tau), EnvelopeHz, dt);
+
+        bool forcePresent = gameActive && _envelope >= _config.HybridFadeBelow;
+        if (!gameActive)
+        {
+            // Out of the car: start the next session's model from scratch.
+            _model.Reset();
+            _haveModel = false;
+        }
+        else if (forcePresent)
+        {
+            _model.Add(_fitTheta, _fitTau, dt);
+            if (_model.Accepted)
+            {
+                if (!_haveModel)
+                {
+                    _k = _model.K;
+                    _theta0 = _model.Theta0;
+                    _haveModel = true;
+                }
+                else
+                {
+                    _k = FfbEngine.LowPass(_k, _model.K, ModelSmoothingHz, dt);
+                    _theta0 = FfbEngine.LowPass(_theta0, _model.Theta0, ModelSmoothingHz, dt);
+                }
+            }
+        }
+
+        // Fade: 0 below half the threshold, 1 at it, ramped over FadeMs.
+        double fadeTarget = 0;
+        if (gameActive && _haveModel)
+        {
+            double half = _config.HybridFadeBelow / 2;
+            fadeTarget = half <= 0 ? 1 : Math.Clamp((_envelope - half) / half, 0, 1);
+        }
+        double step = dt * 1000.0 / FadeMs;
+        _fade += Math.Clamp(fadeTarget - _fade, -step, step);
+
+        Publish(nowMs);
+
+        // What the published spring is expected to produce, in the wheel's
+        // frame, and the share of the game's torque it stands for.
+        double spring = SpringForce(Spring, theta);
+        double gain = _config.HybridSpringGain;
+        double covered = gain > 0 ? spring / gain : 0;
+        double residual = tau - covered;
+        _residual = _config.HybridResidualFilterHz > 0
+            ? FfbEngine.LowPass(_residual, residual, _config.HybridResidualFilterHz, dt)
+            : residual;
+        double output = _residual * _config.HybridResidualGain;
+        if (_config.HybridLimitSum)
+            output = Math.Clamp(output, -1 - spring, 1 - spring);
+        _output = Math.Clamp(output, -1, 1);
+        return _output;
+    }
+
+    private void Publish(double nowMs)
+    {
+        double coefficient = Math.Min(_k * _config.HybridSpringGain * _fade, 1.0);
+        sbyte c = coefficient > 0 ? WheelProtocol.ToSigned(coefficient) : (sbyte)0;
+        ConditionBlock? want = c <= 0 ? null : SpringBlock(c, _theta0, _config.HybridSpringSaturation);
+
+        if (want == Spring)
+        {
+            _pendingSinceMs = double.NaN;
+            return;
+        }
+        if (nowMs - _lastPublishMs < PublishIntervalMs)
+            return;
+
+        bool significant = want is null || Spring is null
+            || Math.Abs(want.Value.RightCoeff - Spring.Value.RightCoeff) >= SignificantCounts
+            || Math.Abs(want.Value.Center - Spring.Value.Center) >= SignificantCounts;
+        if (!significant)
+        {
+            if (double.IsNaN(_pendingSinceMs))
+                _pendingSinceMs = nowMs;
+            if (nowMs - _pendingSinceMs < SmallChangeHoldMs)
+                return;
+        }
+        Spring = want;
+        _lastPublishMs = nowMs;
+        _pendingSinceMs = double.NaN;
+    }
+
+    /// <summary>The on-wheel spring block for coefficient byte <paramref name="c"/> centred at theta0.</summary>
+    public static ConditionBlock SpringBlock(sbyte c, double theta0, double saturation)
+    {
+        sbyte sat = WheelProtocol.ToSigned(Math.Clamp(saturation, 0, 1));
+        return new ConditionBlock(WheelProtocol.ToSigned(theta0), c, c, sat, sat, 0);
+    }
+
+    /// <summary>
+    /// The spring's expected force at <paramref name="theta"/> (+ = rim
+    /// right), on the assumed DirectInput-like scale: -c (theta - centre),
+    /// capped at the saturation.
+    /// </summary>
+    public static double SpringForce(ConditionBlock? block, double theta)
+    {
+        if (block is not { } b)
+            return 0;
+        double offset = theta - b.Center / 127.0;
+        double coeff = (offset >= 0 ? b.RightCoeff : b.LeftCoeff) / 127.0;
+        double sat = (offset >= 0 ? b.RightSat : b.LeftSat) / 127.0;
+        return Math.Clamp(-coeff * offset, -sat, sat);
+    }
+
+    private void Remember(double ms, double theta)
+    {
+        _history[_historyHead] = (ms, theta);
+        _historyHead = (_historyHead + 1) % _history.Length;
+        if (_historyCount < _history.Length)
+            _historyCount++;
+    }
+
+    /// <summary>The newest remembered position at or before <paramref name="ms"/>, else the oldest.</summary>
+    private double ThetaAt(double ms)
+    {
+        double oldest = 0;
+        for (int i = 1; i <= _historyCount; i++)
+        {
+            var (t, theta) = _history[(_historyHead - i + _history.Length) % _history.Length];
+            if (t <= ms)
+                return theta;
+            oldest = theta;
+        }
+        return oldest;
+    }
+}

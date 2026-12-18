@@ -313,6 +313,7 @@ int RunBridge()
                               (config.CombinedPedalsAxis.Equals("none", StringComparison.OrdinalIgnoreCase)
                                   ? "" : $", combined {config.CombinedPedalsAxis}") +
                               $"; buttons as axes: {runner.ButtonAxesDescription}");
+            Console.WriteLine($"Force:   {runner.ModeDescription}");
             Console.WriteLine($"Damping: {runner.DampingDescription}");
             foreach (string problem in runner.ButtonAxisProblems)
                 Console.WriteLine($"        Input.ButtonAxes: {problem}");

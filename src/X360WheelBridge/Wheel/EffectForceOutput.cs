@@ -43,6 +43,8 @@ public sealed class EffectForceOutput
     public const byte NativeDamperIndex = 4;
     public const byte NativeInertiaIndex = 5;
     public const byte NativeFrictionIndex = 6;
+    public const byte HybridSpringIndex = 7;
+    public const byte WheelFrictionIndex = 8;
     private const int MinConditionUpdateMs = 20;
 
     private sealed class ConditionSlot
@@ -66,7 +68,10 @@ public sealed class EffectForceOutput
         new(NativeInertiaIndex, WheelProtocol.EffectTypeInertia),
         new(NativeFrictionIndex, WheelProtocol.EffectTypeFriction),
     };
-    private IEnumerable<ConditionSlot> Slots => _native.Prepend(_wheelDamper);
+    private readonly ConditionSlot _hybridSpring = new(HybridSpringIndex, WheelProtocol.EffectTypeSpring);
+    private readonly ConditionSlot _wheelFriction = new(WheelFrictionIndex, WheelProtocol.EffectTypeFriction);
+    private IEnumerable<ConditionSlot> Slots =>
+        _native.Prepend(_wheelDamper).Append(_hybridSpring).Append(_wheelFriction);
 
     public EffectForceOutput(Action<byte[]> send, FfbConfig config)
     {
@@ -74,6 +79,8 @@ public sealed class EffectForceOutput
         _config = config;
         if (config.WheelDamper > 0)
             _wheelDamper.Desired = ConditionBlock.Symmetric(config.WheelDamper);
+        if (config.WheelFriction > 0)
+            _wheelFriction.Desired = ConditionBlock.Symmetric(config.WheelFriction);
     }
 
     /// <summary>The bridge's own on-wheel damper (Ffb.WheelDamper), or null when off.</summary>
@@ -92,6 +99,16 @@ public sealed class EffectForceOutput
         _native[2].Desired = inertia;
         _native[3].Desired = friction;
     }
+
+    /// <summary>
+    /// Ffb.Mode = Hybrid: the fitted centring spring (index 7), or null to
+    /// stop it. Run loop thread, before <see cref="Update"/>. Block changes
+    /// are rate-limited by the caller and again here (20 ms).
+    /// </summary>
+    public void SetHybridSpring(ConditionBlock? spring) => _hybridSpring.Desired = spring;
+
+    /// <summary>The bridge's own on-wheel friction (Ffb.WheelFriction), or null when off.</summary>
+    public ConditionBlock? WheelFrictionBlock => _wheelFriction.Desired;
 
     /// <summary>Condition effects playing on the wheel now, for the status line.</summary>
     public int ConditionsPlaying => Slots.Count(c => c.Playing);

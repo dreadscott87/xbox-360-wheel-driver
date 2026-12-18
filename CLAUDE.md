@@ -70,8 +70,12 @@ by default, so 0 while the wheel damps. Both are unverified on hardware.
 leave the wheel silent (PROTOCOL.md 2.1.2). The mitigations are a spaced
 exit sequence, clean exit on window close, and `SilentWheelRecovery`'s
 gentle re-init. XInput can only rumble.
-Periodic and condition effects are still collapsed into that one torque on the
-host; uploading them natively is future work.
+Even `WheelDamper` 1.0 did not stop EVO's loop on hardware, so
+`Ffb.Mode = Hybrid` (`Ffb/HybridForce.cs`, `Ffb/CentringModel.cs`) fits the
+game's centring law online and plays it as an on-wheel spring (index 7),
+sending only the filtered residual as constant force; `Ffb.WheelFriction`
+(index 8) adds weight. Both are unverified on hardware; `Direct` stays the
+default. Periodic effects are still collapsed into the one torque on the host.
 
 The wheel's **AC adapter must be plugged in** or the motors are unpowered and
 every result is a zero.

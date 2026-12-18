@@ -39,6 +39,16 @@ public enum RawForceMode
 }
 
 /// <summary>Whether texture also drives the wheel's two rumble motors.</summary>
+/// <summary>How the game's force reaches the wheel (Ffb.Mode).</summary>
+public enum FfbMode
+{
+    /// <summary>All of it through the constant effect.</summary>
+    Direct,
+
+    /// <summary>Centring as an on-wheel spring, the rest through the constant effect.</summary>
+    Hybrid,
+}
+
 public enum RumbleMode
 {
     /// <summary>Rumble motors stay silent; everything goes to the steering motor.</summary>
@@ -194,6 +204,49 @@ public sealed class FfbConfig
     /// effect mode). Zero latency for game dampers and springs.
     /// </summary>
     public bool NativeConditions { get; set; } = true;
+
+    /// <summary>
+    /// Friction effect played by the wheel itself (raw effect mode), for
+    /// weight in the rim, alongside <see cref="WheelDamper"/>. 0..1; 0 turns
+    /// it off. [x360tw] measured on-wheel friction as weak.
+    /// </summary>
+    public double WheelFriction { get; set; } = 0.2;
+
+    /// <summary>
+    /// Direct: the game's whole force goes through the constant effect (the
+    /// behaviour up to now). Hybrid (raw effect mode only): the game's
+    /// centring law is fitted online and played as a spring on the wheel,
+    /// with no loop delay; only the rest goes through the constant effect.
+    /// See Ffb/HybridForce.cs.
+    /// </summary>
+    public FfbMode Mode { get; set; } = FfbMode.Direct;
+
+    /// <summary>Hybrid: on-wheel spring coefficient = fitted k x this (capped at 7F). 0 = no spring.</summary>
+    public double HybridSpringGain { get; set; } = 1.0;
+
+    /// <summary>Hybrid: largest force the on-wheel spring may produce, 0..1 (its saturation bytes).</summary>
+    public double HybridSpringSaturation { get; set; } = 1.0;
+
+    /// <summary>Hybrid: scale on the residual (game torque minus the spring's share) sent as constant force.</summary>
+    public double HybridResidualGain { get; set; } = 0.5;
+
+    /// <summary>Hybrid: low-pass corner on the residual, Hz; 0 = unfiltered. Keeps it from carrying the 5 Hz loop.</summary>
+    public double HybridResidualFilterHz { get; set; } = 4.0;
+
+    /// <summary>Hybrid: the centring fit's memory, ms (a sample's weight falls by e in this time).</summary>
+    public double HybridWindowMs { get; set; } = 400;
+
+    /// <summary>Hybrid: the game's torque is fitted against the position this long ago (input latency).</summary>
+    public double HybridFitLagMs { get; set; } = 30;
+
+    /// <summary>Hybrid: below this game torque level (smoothed |torque|) the spring fades out: stationary, pits, menus.</summary>
+    public double HybridFadeBelow { get; set; } = 0.03;
+
+    /// <summary>
+    /// Hybrid: clamp the constant force so spring + constant stays within one
+    /// effect's full scale, in case the wheel wraps or clips the sum.
+    /// </summary>
+    public bool HybridLimitSum { get; set; } = true;
 
     /// <summary>
     /// Fastest the output torque may change, in full scale per second, so it
@@ -505,6 +558,14 @@ public sealed class AppConfig
         if (Ffb.BridgeDamping is { } bd)
             Ffb.BridgeDamping = Math.Clamp(bd, 0.0, 2.0);
         Ffb.WheelDamper = Math.Clamp(Ffb.WheelDamper, 0.0, 1.0);
+        Ffb.WheelFriction = Math.Clamp(Ffb.WheelFriction, 0.0, 1.0);
+        Ffb.HybridSpringGain = Math.Clamp(Ffb.HybridSpringGain, 0.0, 4.0);
+        Ffb.HybridSpringSaturation = Math.Clamp(Ffb.HybridSpringSaturation, 0.0, 1.0);
+        Ffb.HybridResidualGain = Math.Clamp(Ffb.HybridResidualGain, 0.0, 2.0);
+        Ffb.HybridResidualFilterHz = Ffb.HybridResidualFilterHz <= 0 ? 0 : Math.Clamp(Ffb.HybridResidualFilterHz, 0.5, 50.0);
+        Ffb.HybridWindowMs = Math.Clamp(Ffb.HybridWindowMs, 100.0, 3000.0);
+        Ffb.HybridFitLagMs = Math.Clamp(Ffb.HybridFitLagMs, 0.0, 200.0);
+        Ffb.HybridFadeBelow = Math.Clamp(Ffb.HybridFadeBelow, 0.0, 0.5);
         Ffb.MaxSlewPerSecond = Math.Clamp(Ffb.MaxSlewPerSecond, 0.0, 1000.0);
         Ffb.WheelDeviceGain = Math.Clamp(Ffb.WheelDeviceGain, 0x40, 0x7F);
         Ffb.RumbleGain = Math.Clamp(Ffb.RumbleGain, 0.0, 4.0);

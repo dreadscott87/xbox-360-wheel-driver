@@ -228,6 +228,16 @@ The settings that matter most:
 | `Ffb.IdleSpringGain` | `0` | Synthetic centring when no game effect is playing. |
 | `Ffb.WheelDamper` | `0.3` | Raw mode: a damper effect played by the wheel itself, all session (0–1, 0 = off). No loop delay, so it can calm the hands-off oscillation where a PC-side damper cannot. The wheel's damper is weak, so 0.5–1.0 may be needed. Try it on the bench with `WheelBridge damper 0.5`. |
 | `Ffb.NativeConditions` | `true` | Raw mode: the game's own spring, damper, inertia and friction effects are played by the wheel instead of being computed on the PC. |
+| `Ffb.WheelFriction` | `0.2` | Raw mode: a friction effect played by the wheel itself, all session, for weight in the rim (0–1, 0 = off). |
+| `Ffb.Mode` | `Direct` | `Direct`: the game's whole force goes through the constant effect. `Hybrid` (raw mode): the game's centring is fitted online and played as a spring on the wheel, with no loop delay; only the rest (cornering load beyond the spring, kerbs, slides) goes through the constant effect. See "Hybrid force feedback" below. |
+| `Ffb.HybridSpringGain` | `1.0` | Hybrid: spring coefficient = fitted stiffness × this (capped at full). Lower it if the wheel feels stiffer than the game should be; raise it if centring feels weak. |
+| `Ffb.HybridSpringSaturation` | `1.0` | Hybrid: largest force the spring may give (0–1). |
+| `Ffb.HybridResidualGain` | `0.5` | Hybrid: scale on what is left of the game's force after the spring. Higher means more corner force but more loop gain. |
+| `Ffb.HybridResidualFilterHz` | `4` | Hybrid: low-pass on that residual, Hz (0 = off), so it cannot carry the 5 Hz loop. Rumble texture still comes from the unfiltered game force. |
+| `Ffb.HybridWindowMs` | `400` | Hybrid: memory of the centring fit. |
+| `Ffb.HybridFitLagMs` | `30` | Hybrid: the game's force is fitted against the steering this long ago. |
+| `Ffb.HybridFadeBelow` | `0.03` | Hybrid: below this game-force level the spring fades out (stationary, pits, menus). |
+| `Ffb.HybridLimitSum` | `true` | Hybrid: keep spring + constant within one effect's full scale, because how the wheel adds effects is not known. |
 | `Ffb.BridgeDamping` | not set | The PC-side damper: torque = −value × steering speed (1.0 = centre to full lock in a second). Not set: 0 while `WheelDamper` runs on the wheel, else 0.15. It acts through the whole input → game → output loop, so a high value (0.5 and up) can itself oscillate. The `run` header's `Damping:` line shows what is in use. Never fed into the rumble texture. |
 | `Ffb.MaxSlewPerSecond` | `8` | Fastest the output may change, in full scale per second: a full −1 → +1 reversal takes 250 ms, a kerb strike (0.8) 100 ms. 0 = off. |
 | `Ffb.RawForceMode` | `Effect` | Raw mode: `Effect` drives the steering motor (real force feedback); `RumblePacket` sends `RawForcePacket` instead. |
@@ -511,6 +521,26 @@ back, so anything the PC adds arrives late.
   0.5 and above it made the rim oscillate on its own.
 - **Keep `Ffb.OverallGain` at 1.0 and `Ffb.MinForcePercent` at 0** until it
   is stable. Both raise the loop gain.
+
+**Hybrid force feedback (`Ffb.Mode = Hybrid`).** If the on-wheel damper
+does not stop the loop (on hardware even `WheelDamper` 1.0 did not, under
+AC EVO), the stiff part of the game's force has to come off the loop:
+
+- **The centring force becomes a spring on the wheel.** The bridge fits the
+  game's force against the steering position over the last ~0.4 s, as
+  force = −k × (steering − centre). It plays that as a spring on the wheel,
+  which reacts to its own position at once. A stiff spring there cannot
+  loop the way the same force sent through the game can.
+- **The rest still goes through the constant effect.** Only what is left
+  over (cornering load the spring does not cover, kerbs, slides) takes the
+  old path, filtered and halved by default.
+- **The status line shows the model.** For example
+  `k  3.9 c0 +0.02 res +0.10 spr 127`: the fitted stiffness (an asterisk if
+  the latest fit was rejected and the last good one is held), the centre,
+  the constant force sent, and the spring coefficient (with `~0.4` while
+  fading).
+- **Out of the car the spring fades.** That happens whenever the game's
+  force is about zero.
 
 **Assetto Corsa EVO ignores the wheel's buttons on its binding screen.** The
 axes work, and Windows sees the buttons (`joy.cpl`, or winmm `joyGetPosEx` on

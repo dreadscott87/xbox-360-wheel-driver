@@ -266,6 +266,24 @@ wheel (−127…127, + = right).
     "automatic: off while the wheel damps"), drive straight hands-off.
     Report the lowest `WheelDamper` that stops the swing. Only then raise
     `OverallGain` for more corner force.
+- **hybrid mode** (`"Mode": "Hybrid"` under `Ffb`, raw mode). Check that
+  the header's `Force:` line says Hybrid. Then:
+  - **Menus and pits.** The rim should be light and the status line should
+    show `spr 0`.
+  - **Hands-off on a straight.** Report whether the 5 Hz wobble is gone.
+    Read `k` off the status line (EVO is expected near 4).
+  - **Throw the wheel and let go.** Report whether it settles in one or two
+    swings.
+  - **Corners.** Report how heavy they feel against Direct. Then try
+    `HybridResidualGain` 1.0, and `HybridLimitSum` false, one at a time.
+    Report any clunk, buzz or sudden flip at full lock with the sum limit
+    off: that would mean the wheel wraps the sum (PROTOCOL.md 4.0.10).
+  - **If the wheel itself buzzes or oscillates** (fast, small, with no game
+    loop involved), lower `HybridSpringGain` to 0.5, then 0.25. The wheel's
+    spring may be stiffer than assumed.
+  - Run with `--dump-in hybrid.log` once and send it: it has every spring
+    block sent (`04 07 …`).
+  - Report whether the rumble texture is still there (`RumbleMode` Auto).
 - **restart under a running game**: with the game in a session, stop the
   bridge with Ctrl+C, start it again, and drive. Then do the same closing
   the window instead of Ctrl+C. Report whether the wheel comes back without

@@ -247,7 +247,7 @@ Console.WriteLine("Effect force output (raw mode)");
         EffectForceOutput.ClampGain(0) == 0x40 && EffectForceOutput.ClampGain(0x200) == 0x7F, "");
 
     var sent = new List<byte[]>();
-    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0 });
+    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0, WheelFriction = 0 });
     bool Is(byte[] p, byte[] want) => p.AsSpan().SequenceEqual(want);
     int Count(byte[] want) => sent.Count(p => Is(p, want));
 
@@ -906,7 +906,7 @@ Console.WriteLine("On-wheel condition effects");
 
     // The bridge's wheel damper: created and started with the constant, kept alive, freed at exit.
     var sent = new List<byte[]>();
-    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0.3 });
+    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0.3, WheelFriction = 0 });
     bool Has(byte[] want) => sent.Any(p => p.AsSpan().SequenceEqual(want));
     int IndexOf(byte[] want) => sent.FindIndex(p => p.AsSpan().SequenceEqual(want));
     fx.Update(0);          // setup (constant)
@@ -1023,6 +1023,130 @@ Console.WriteLine("Buttons as axes (Input.ButtonAxes)");
 
     Check("axis value: rest is the axis minimum, full is the maximum",
         AxisShaping.ToAxisUnipolar(0.0, 1, 32768) == 1 && AxisShaping.ToAxisUnipolar(1.0, 1, 32768) == 32768, "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
+{
+    var rng = new Random(7);
+    double Noise(double a) => (rng.NextDouble() * 2 - 1) * a;
+    // A driver weaving gently: two sines, so the steering covers a range.
+    double Steer(double t) => 0.15 * Math.Sin(2 * Math.PI * 0.7 * t) + 0.05 * Math.Sin(2 * Math.PI * 1.9 * t);
+
+    // 1. The fit alone, on a clean law tau = -4 (theta - 0.05) + noise.
+    var model = new CentringModel(400);
+    for (int i = 0; i < 300; i++)
+    {
+        double th = Steer(i * 0.01);
+        model.Add(th, -4.0 * (th - 0.05) + Noise(0.03), 0.01);
+    }
+    Check("fit accepted", model.Accepted, model.Rejection ?? "");
+    Near("fit recovers k = 4", model.K, 4.0, 0.15);
+    Near("fit recovers theta0 = 0.05", model.Theta0, 0.05, 0.01);
+
+    var anti = new CentringModel(400);
+    for (int i = 0; i < 300; i++) { double th = Steer(i * 0.01); anti.Add(th, +2.0 * th, 0.01); }
+    Check("an anti-spring (k < 0) is never accepted", !anti.Accepted && anti.K < 0, anti.Rejection ?? "");
+    var stillFit = new CentringModel(400);
+    for (int i = 0; i < 300; i++) stillFit.Add(0.1 + Noise(0.001), -0.4 + Noise(0.05), 0.01);
+    Check("a steering held still gives no fit", !stillFit.Accepted && stillFit.Rejection == "steering too still", stillFit.Rejection ?? "");
+    var noisy = new CentringModel(400);
+    for (int i = 0; i < 300; i++) noisy.Add(Steer(i * 0.01), Noise(0.5), 0.01);
+    Check("torque unrelated to the steering gives no fit", !noisy.Accepted, $"{noisy.Rejection}, k {noisy.K:0.00}");
+    var offCentre = new CentringModel(400);
+    for (int i = 0; i < 300; i++) { double th = Steer(i * 0.01); offCentre.Add(th, -0.5 * (th - 0.9), 0.01); }
+    Check("a centre beyond half lock is not accepted", !offCentre.Accepted && offCentre.Rejection == "centre out of range", offCentre.Rejection ?? "");
+
+    // 2. The whole split, with the game answering a position 30 ms old.
+    var cfg = new FfbConfig { Mode = FfbMode.Hybrid, HybridFitLagMs = 30 };
+    var hy = new HybridForce(cfg);
+    const double k = 0.8, c0 = 0.1;
+    double sumAbsResidual = 0, sumAbsTau = 0;
+    for (int i = 0; i < 400; i++)
+    {
+        double t = i * 0.01;
+        double tau = -k * (Steer(t - 0.03) - c0) + Noise(0.02);
+        double r = hy.Update(tau, Steer(t), true, 0.01, t * 1000);
+        if (i >= 200) { sumAbsResidual += Math.Abs(r); sumAbsTau += Math.Abs(tau); }
+    }
+    Check("model in use", hy.Model.Accepted && hy.Spring is not null, hy.Model.Rejection ?? "");
+    Near("hybrid k ~ 0.8", hy.K, k, 0.06);
+    Near("hybrid centre ~ 0.1", hy.Theta0, c0, 0.02);
+    Check("spring coefficient = k x 127 (102) within 3 counts",
+        Math.Abs(hy.SpringCoefficient - 102) <= 3, $"{hy.SpringCoefficient}");
+    Check("spring centre byte = 0.1 x 127 (13) within 2 counts",
+        hy.Spring is { } sp && Math.Abs(sp.Center - 13) <= 2, $"{hy.Spring}");
+    Check("residual stays small: under 10% of the game force",
+        sumAbsResidual < 0.10 * sumAbsTau, $"mean |res| {sumAbsResidual / 200:0.000}, mean |tau| {sumAbsTau / 200:0.000}");
+
+    // 3. The spring packet built from k and theta0.
+    var block = HybridForce.SpringBlock(WheelProtocol.ToSigned(0.8), 0.1, 1.0);
+    Check("spring block from k 0.8, centre 0.1: 04 07 0D 66 66 7F 7F 00",
+        Convert.ToHexString(WheelProtocol.Condition(EffectForceOutput.HybridSpringIndex, block)) == "00010FC004070D66667F7F00",
+        Convert.ToHexString(WheelProtocol.Condition(EffectForceOutput.HybridSpringIndex, block)));
+    Near("spring force model: right of centre pushes left", HybridForce.SpringForce(block, 0.35), -0.8 * (0.35 - 13 / 127.0), 0.01);
+    Near("spring force model: saturates", HybridForce.SpringForce(new ConditionBlock(0, 127, 127, 64, 64, 0), -0.9), 64 / 127.0, 1e-9);
+
+    // 4. Fade: the game's force drops to ~0 (stationary, menus).
+    double tq = 4.0;
+    for (int i = 0; i < 150; i++, tq += 0.01)
+        hy.Update(Noise(0.002), Steer(tq), true, 0.01, tq * 1000);
+    Check("game torque ~0 for 1.5 s: spring faded out", hy.Spring is null && hy.Fade < 0.01, $"fade {hy.Fade:0.00}, {hy.Spring}");
+    Near("and no residual", hy.Residual, 0, 0.01);
+    for (int i = 0; i < 150; i++, tq += 0.01)
+        hy.Update(-k * (Steer(tq - 0.03) - c0), Steer(tq), true, 0.01, tq * 1000);
+    Check("force back: spring back", hy.Spring is not null && hy.Fade > 0.99, $"fade {hy.Fade:0.00}");
+    hy.Update(0, 0, false, 0.01, tq * 1000);
+    Check("no effect playing: the model is dropped", hy.K == 0 && !hy.Model.Accepted, "");
+    for (int i = 0; i < 50; i++, tq += 0.01)
+        hy.Update(0, 0, false, 0.01, tq * 1000);
+    Check("and the spring goes", hy.Spring is null, $"{hy.Spring}");
+
+    // 5. A stiffer game than the spring can hold (k 4 > 7F): coefficient
+    //    capped, the rest left in the residual, the sum kept within range.
+    var stiff = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, HybridResidualGain = 1.0 });
+    double worstSum = 0;
+    for (int i = 0; i < 400; i++)
+    {
+        double t = i * 0.01;
+        double tau = Math.Clamp(-4 * (Steer(t - 0.03) - 0.02), -1, 1);
+        double r = stiff.Update(tau, Steer(t), true, 0.01, t * 1000);
+        worstSum = Math.Max(worstSum, Math.Abs(r + HybridForce.SpringForce(stiff.Spring, Steer(t))));
+    }
+    Check("k 4: spring at full 127", stiff.SpringCoefficient == 127, $"{stiff.SpringCoefficient}");
+    Check("spring + constant never beyond full scale", worstSum <= 1.0 + 1e-9, $"{worstSum:0.000}");
+
+    // 6. The spring and friction on the wheel: indexes 7 and 8.
+    var sent = new List<byte[]>();
+    bool Has(byte[] want) => sent.Any(p => p.AsSpan().SequenceEqual(want));
+    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0 });
+    fx.Update(0);
+    fx.Update(0);
+    var friction = ConditionBlock.Symmetric(0.2);
+    Check("WheelFriction 0.2 (default): friction created at 8, block, started",
+        Has(WheelProtocol.CreateCondition(8, WheelProtocol.EffectTypeFriction)) && Has(WheelProtocol.Condition(8, friction))
+        && Has(WheelProtocol.Start(8)), "");
+    sent.Clear();
+    fx.SetHybridSpring(block);
+    fx.Update(0);
+    Check("hybrid spring created at 7 as a spring, block, started",
+        Has(WheelProtocol.CreateCondition(7, WheelProtocol.EffectTypeSpring)) && Has(WheelProtocol.Condition(7, block))
+        && Has(WheelProtocol.Start(7)), "");
+    sent.Clear();
+    var block2 = HybridForce.SpringBlock(WheelProtocol.ToSigned(0.5), 0.1, 1.0);
+    Thread.Sleep(25);
+    fx.SetHybridSpring(block2);
+    fx.Update(0);
+    Check("a new spring is one condition block, nothing else", sent.Count == 1 && Has(WheelProtocol.Condition(7, block2)), $"{sent.Count}");
+    sent.Clear();
+    fx.SetHybridSpring(null);
+    fx.Update(0);
+    Check("faded spring is stopped", sent.Count == 1 && Has(WheelProtocol.Stop(7)), $"{sent.Count}");
+    Check("no hybrid packet is on the never-send list",
+        WheelProtocol.WhyDangerous(WheelProtocol.Condition(7, block)) is null
+        && WheelProtocol.WhyDangerous(WheelProtocol.CreateCondition(7, 0x08)) is null, "");
+    Check("Mode defaults to Direct", new FfbConfig().Mode == FfbMode.Direct, "");
+    Check("RumbleMode defaults to Auto", new FfbConfig().RumbleMode == RumbleMode.Auto, "");
 }
 
 Console.WriteLine();

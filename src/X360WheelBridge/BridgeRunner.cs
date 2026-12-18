@@ -44,6 +44,9 @@ public sealed class BridgeRunner : IDisposable
 
     /// <summary>Damping in use, for the run header.</summary>
     public string DampingDescription { get; }
+
+    /// <summary>Ffb.Mode in use, for the run header.</summary>
+    public string ModeDescription { get; }
     private readonly ushort _padButtonMask;
     private readonly SilentWheelRecovery _recovery = new();
     private readonly ButtonDebouncer _buttons;
@@ -86,6 +89,15 @@ public sealed class BridgeRunner : IDisposable
         // to off: it acts through the whole loop and arrives late.
         _wheelEffects = (backend as RawBackend)?.EffectOutput;
         _engine.NativeConditionsActive = _wheelEffects is not null && config.Ffb.NativeConditions;
+        _engine.HybridActive = _wheelEffects is not null && config.Ffb.Mode == FfbMode.Hybrid;
+        ModeDescription = config.Ffb.Mode == FfbMode.Direct
+            ? "Direct (the game's whole force through the constant effect)"
+            : _engine.HybridActive
+                ? $"Hybrid: centring fitted and played as an on-wheel spring (effect {EffectForceOutput.HybridSpringIndex}, " +
+                  $"gain {config.Ffb.HybridSpringGain:0.00}); residual x{config.Ffb.HybridResidualGain:0.00}" +
+                  (config.Ffb.HybridResidualFilterHz > 0 ? $" below {config.Ffb.HybridResidualFilterHz:0.#} Hz" : "") +
+                  " through the constant effect"
+                : "Hybrid needs raw effect mode (Backend Raw, RawForceMode Effect); running Direct";
         bool bridgeDampingAuto = config.Ffb.BridgeDamping is null;
         config.Ffb.BridgeDamping ??= _wheelEffects is not null && config.Ffb.WheelDamper > 0
             ? 0.0 : FfbConfig.DefaultBridgeDamping;
@@ -95,6 +107,8 @@ public sealed class BridgeRunner : IDisposable
                 : config.Ffb.WheelDamper > 0
                     ? $"on the wheel {config.Ffb.WheelDamper:0.00} (damper effect {EffectForceOutput.WheelDamperIndex})"
                     : "on the wheel off (Ffb.WheelDamper 0)") +
+            (_wheelEffects is not null && config.Ffb.WheelFriction > 0
+                ? $", friction {config.Ffb.WheelFriction:0.00} (effect {EffectForceOutput.WheelFrictionIndex})" : "") +
             $"; bridge {config.Ffb.BridgeDamping:0.00}" +
             (bridgeDampingAuto ? (config.Ffb.BridgeDamping == 0 ? " (automatic: off while the wheel damps)" : " (automatic)") : " (Ffb.BridgeDamping)") +
             $"; game conditions {(_engine.NativeConditionsActive ? "on the wheel" : "on the PC")}";
@@ -190,6 +204,8 @@ public sealed class BridgeRunner : IDisposable
                         var n = _engine.NativeConditions;
                         _wheelEffects.SetNativeConditions(n[0], n[1], n[2], n[3]);
                     }
+                    if (_engine.HybridActive && _wheelEffects is not null)
+                        _wheelEffects.SetHybridSpring(_engine.HybridSpring);
                     _backend.SetForce(torque);
 
                     // Texture on the rumble motors, alongside the steering
@@ -466,11 +482,17 @@ public sealed class BridgeRunner : IDisposable
                           ? $"mm {fx.LastMagnitude,4} " +
                             (_rumbleTexture ? $"rmb {raw.LastRumble.Small,3}/{raw.LastRumble.Big,3} " : "")
                           : "") +
+                      (_engine.HybridActive ? HybridStatusText(_engine.Hybrid) : "") +
                       $"fx {status.ActiveEffects}/{status.AllocatedEffects} " +
                       $"upd {_engine.ParameterReportsPerSecond,3:0}/s " +
                       (_pad is null ? "" : _padEnabled ? "pad on " : "pad off ") +
                       $"pkts {_engine.PacketCount}   ");
     }
+
+    /// <summary>k, centre, residual constant force and the spring byte sent: "k 3.9 c0 +0.02 res +0.10 spr 127".</summary>
+    internal static string HybridStatusText(in HybridStatus h) =>
+        $"k {h.K,4:0.0}{(h.FitAccepted ? " " : "*")}c0 {h.Theta0,5:+0.00;-0.00} res {h.Residual,5:+0.00;-0.00} " +
+        $"spr {h.SpringCoefficient,3}{(h.Fade < 0.999 ? $"~{h.Fade:0.0}" : "")} | ";
 
     private static string Meter(double value)
     {

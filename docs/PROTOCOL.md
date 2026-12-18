@@ -572,6 +572,18 @@ the wheel dropped after "command byte 0x04", which was really the reset from
   take the largest. A block is sent on change, at most every 20 ms. The
   effect is stopped when the game stops it, and the PC adds no torque for it
   **[unverified on hardware]**.
+- **Hybrid spring (`Ffb.Mode = Hybrid`):** a spring at index 7 (create type
+  `08`) whose block comes from an online fit of the game's centring law,
+  tau = −k (theta − theta0): coefficient bytes round(k × `HybridSpringGain`
+  × 127), capped at `7F`, centre byte round(theta0 × 127), saturations
+  round(`HybridSpringSaturation` × 127), dead band 0. A new block goes out
+  at most 25 times a second, and only for a change of 2 counts or more (a
+  smaller one once it has stood 200 ms). The bridge then 20 ms-limits it
+  again. When the fade takes the coefficient to 0 the effect is stopped, not
+  freed **[unverified on hardware]**.
+- **On-wheel friction (`Ffb.WheelFriction`, default 0.2):** index 8, create
+  type `0B`, symmetric block, kept like the damper, in both modes
+  **[unverified on hardware]**.
 - A `9S` ACK with `S` = 4 or 5 triggers a fresh setup, at most once every 5 s.
 
 `MM` = round(torque × 127), where torque is `FfbEngine.ComputeTorque` passed
@@ -601,6 +613,32 @@ through the `ForceMapper` window. +MM turns the rim right **[hw]**.
   milliseconds. At about 5 Hz that is a large part of a quarter period, and
   a high-gain velocity feedback that late pumps energy in. The on-wheel
   damper has no such loop.
+
+#### 4.0.10 Several effects at once
+
+- **Known.** More than one effect can be loaded and started: a constant at
+  index 1 and a spring at 2 both answer a start, and a constant created at
+  index 2 plays **[x360tw]**. x360wheel-ffb runs many game effects at once,
+  at indexes up to 250 **[nixxou]**. The bridge has run the constant at 1
+  with the damper at 2 on hardware with no rejects **[hw]**.
+- **Not known: how the wheel combines them.** Whether the motor command is
+  the plain sum, whether that sum is clipped at one effect's full scale,
+  clipped at some higher motor limit, or wraps around like an int8 would
+  (a violent sign flip) **[unverified]**. Hybrid mode therefore clamps the
+  constant force so that the spring's expected force plus the constant stays
+  within ±1 (`Ffb.HybridLimitSum`, on by default). If the sum is clipped
+  rather than wrapped, turning that off may give more force in corners:
+  there is a hint that the motor can do more than one constant effect at
+  `7F`, which on hardware is "not a massive fight", while the spring at `20`
+  already "held the rim completely" against a weight **[x360tw]**.
+- **Not known: the spring's scale.** The bridge assumes the DirectInput
+  meaning: coefficient `7F` gives full force at a full-lock offset, centre
+  `7F` is full right lock. **[x360tw]** only shows that byte 2 is a centre
+  offset (all bytes `7F` pulled the rim past centre to the right) and that
+  even `20` is strong. If the wheel's spring is stiffer than assumed,
+  `Ffb.HybridSpringGain` is the calibration: about 1 / (true stiffness at
+  `7F`). The residual is computed with the same gain, so the game's law
+  stays whole either way **[unverified]**.
 
 ### 4.1 What a console game could actually send
 

@@ -28,6 +28,10 @@ public enum RumbleMotor
     Big,
 }
 
+/// <summary>Hybrid mode's centring model: k, centre, residual constant force, spring byte sent, fade.</summary>
+public readonly record struct HybridStatus(
+    double K, double Theta0, double Residual, sbyte SpringCoefficient, double Fade, bool FitAccepted, string? Rejection);
+
 public readonly record struct FfbStatus(
     int ActiveEffects,
     int AllocatedEffects,
@@ -91,6 +95,7 @@ public sealed class FfbEngine
         _config = config;
         _log = log;
         _texture = new TextureExtractor(config.RumbleTextureThreshold);
+        _hybrid = new HybridForce(config);
         for (int i = 0; i < MaxEffects; i++)
             _effects[i] = new FfbEffectState();
     }
@@ -492,6 +497,7 @@ public sealed class FfbEngine
             _dampVelocity = 0;
             _lastComputeMs = double.NaN;
             Array.Clear(_native);
+            _hybrid.Reset();
         }
     }
 
@@ -547,6 +553,7 @@ public sealed class FfbEngine
                 _dampVelocity = 0;
                 _lastComputeMs = double.NaN;
                 Array.Clear(_native);
+                _hybrid.Reset();
                 return 0;
             }
 
@@ -643,6 +650,11 @@ public sealed class FfbEngine
             if (active == 0 && _config.IdleSpringGain > 0)
                 total = -wheel.Position * _config.IdleSpringGain;
 
+            // Hybrid: the centring part goes to a spring on the wheel, only
+            // the residual stays on the constant effect.
+            if (HybridActive)
+                total = _hybrid.Update(total, wheel.Position, active > 0, dt, nowMs);
+
             // The bridge's own damper, on top of the game's force. Not scaled
             // by the game's gains (it is the wheel's friction, not an
             // effect) and kept out of the rumble texture, which reads only
@@ -679,6 +691,32 @@ public sealed class FfbEngine
     /// <see cref="NativeConditions"/> instead.
     /// </summary>
     public bool NativeConditionsActive { get; set; }
+
+    /// <summary>
+    /// Set by the runner for Ffb.Mode = Hybrid in raw effect mode: the
+    /// game's centring is fitted and comes out of <see cref="HybridSpring"/>,
+    /// and ComputeTorque returns only the residual.
+    /// </summary>
+    public bool HybridActive { get; set; }
+
+    private readonly HybridForce _hybrid;
+
+    /// <summary>The hybrid spring for the wheel from the last ComputeTorque, or null.</summary>
+    public ConditionBlock? HybridSpring
+    {
+        get { lock (_gate) return HybridActive ? _hybrid.Spring : null; }
+    }
+
+    /// <summary>Hybrid model state, for the status line.</summary>
+    public HybridStatus Hybrid
+    {
+        get
+        {
+            lock (_gate)
+                return new HybridStatus(_hybrid.K, _hybrid.Theta0, _hybrid.Residual, _hybrid.SpringCoefficient,
+                    _hybrid.Fade, _hybrid.Model.Accepted, _hybrid.Model.Rejection);
+        }
+    }
 
     /// <summary>
     /// The game's playing condition effects from the last ComputeTorque,
