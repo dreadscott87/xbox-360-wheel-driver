@@ -51,6 +51,7 @@ every result is a zero.
 | `docs/PROTOCOL.md` | USB protocol, with every claim sourced and graded. |
 | `docs/XENIA-TRACE.md` | Capturing a reference force stream from a real 360 game. |
 | `tools/wheel-setup.ps1` | Read-only Windows environment check. |
+| `tools/bind-clone-receiver.ps1` | Binds a clone receiver (`PID_0291`) to the in-box driver. `-WhatIf` for a dry run. |
 
 ## Commands
 

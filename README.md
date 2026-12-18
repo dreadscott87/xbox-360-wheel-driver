@@ -123,6 +123,15 @@ hand — the driver itself is signed and works fine:
 > Let me pick from a list → **Xbox 360 Peripherals** → **Xbox 360 Wireless
 > Receiver for Windows**
 
+Or let a script do exactly that, from an elevated PowerShell. It only points
+this one device at the in-box `xusb22.inf` (no INF is added or changed, no test
+signing); `-WhatIf` lists the candidate drivers without installing anything:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\bind-clone-receiver.ps1 -WhatIf
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\bind-clone-receiver.ps1
+```
+
 Then bind the wheel: press the round button on the receiver, then hold the
 connect button on the wheel until the lights settle.
 
