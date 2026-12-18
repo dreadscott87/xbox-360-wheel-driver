@@ -101,6 +101,24 @@ switch (command.ToLowerInvariant())
         return WithBackend(backend => Commands.Force(backend, left, right, duration));
     }
 
+    case "send":
+    {
+        string? gapText = Option("gap");
+        bool unsafeFlag = HasFlag("unsafe");
+        int gap = gapText is not null && int.TryParse(gapText, out int g) ? Math.Clamp(g, 0, 10_000) : 300;
+        var packets = arguments.Where(a => !a.StartsWith("--")).ToList();
+        return WithRawBackend(raw => FfbCommands.Send(raw, packets, gap, unsafeFlag, cancellation.Token));
+    }
+
+    case "ffbtest":
+    {
+        string? forceText = Option("force");
+        string? msText = Option("ms");
+        int force = forceText is not null && int.TryParse(forceText, out int f) ? Math.Abs(f) : 32;
+        int ms = msText is not null && int.TryParse(msText, out int m) ? m : 1500;
+        return WithRawBackend(raw => FfbCommands.FfbTest(raw, force, ms, cancellation.Token));
+    }
+
     case "run":
         return Run();
 
@@ -125,6 +143,25 @@ int WithBackend(Func<IWheelBackend, int> action)
     finally
     {
         backend.Dispose();
+    }
+}
+
+int WithRawBackend(Func<RawBackend, int> action)
+{
+    if (config.Backend == WheelBackendKind.XInput)
+    {
+        Console.Error.WriteLine("This command needs the raw (WinUSB) backend; drop --backend XInput.");
+        return 1;
+    }
+    config.Backend = WheelBackendKind.Raw;
+    return WithBackend(backend => backend is RawBackend raw
+        ? action(raw)
+        : Fail("This command needs the raw (WinUSB) backend."));
+
+    static int Fail(string message)
+    {
+        Console.Error.WriteLine(message);
+        return 1;
     }
 }
 
@@ -259,6 +296,10 @@ void PrintUsage()
           discover           Search for an output command that drives the wheel's motor.
           characterize       Sweep one force channel to learn what its values mean.
           force <l> <r> [ms] Drive the force channels directly.
+          send <hex> [...]   Raw mode: send 12-byte packets (e.g. 00000B7F), print the
+                             wheel's replies. Dangerous packets are refused.
+          ffbtest            Raw mode: gentle constant-force test (+N, -N, 0) using the
+                             wheel's effect-upload protocol, with position trace.
 
         Options:
           --config <path>    Config file to use.
@@ -268,6 +309,10 @@ void PrintUsage()
           --deep             discover: also try undocumented command bytes.
           --interactive      discover: ask after each candidate whether you felt it.
           --right            characterize: sweep the right channel instead of the left.
+          --gap <ms>         send: wait and listen this long after each packet (300).
+          --unsafe           send: allow packets on the danger list (power-off, resets).
+          --force <n>        ffbtest: magnitude 1-127 (32).
+          --ms <ms>          ffbtest: length of each phase, 200-2000 (1500).
 
         Start with 'x360wheel info'.
         """);

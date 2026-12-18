@@ -240,16 +240,47 @@ That is the expected outcome, and the point at which raw mode earns its keep.
    brake once first, so it has the real resting position. Each candidate shows
    how many new reports arrived while it was applied: `0 reports` means nothing
    on the wheel moved at all.
-   If the wheel disconnects mid-run (the `--deep` candidate "command byte 0x04"
-   does this), discover waits up to 10 s for it to reconnect, asks for another
+   If the wheel disconnects mid-run, discover waits up to 10 s for it to reconnect, asks for another
    brake tap, and offers to carry on from the next candidate. The results file
    marks `Lost` and `Tried` per candidate.
 5. `.\x360wheel.exe discover --backend Raw --deep --interactive` — undocumented
-   command bytes as well. Slowest, but a genuine candidate: if the force motor
-   was addressed separately from the rumble weights, a distinct wire command is
-   where that would show up.
+   command bytes as well. Packets on the never-send list (PROTOCOL.md 4.0.8)
+   are skipped, including "command byte 0x03", whose delayed reset was what
+   dropped the wheel after "command byte 0x04" in the first run.
+6. **The effect-upload force feedback protocol** (PROTOCOL.md section 4.0,
+   found by two other projects). AC adapter in, space around the wheel, a light
+   hand near the rim:
 
-Send me `discover-results.json` from step 4 and from each raw run. Between the
+   ```powershell
+   .\x360wheel.exe ffbtest
+   ```
+
+   It resets the wheel's effects, sets full gain, switches the autocentre off,
+   uploads a constant force at index 1 and plays `+32` (of 127), then `-32`,
+   then `0`, 1.5 s each, tracing the steering position every 100 ms. Every
+   packet sent and every reply (`ACK block load: accepted`, …) is printed. It
+   always stops the effect and turns the autocentre back on at the end, on
+   Ctrl+C, and on errors; if the program is killed outright, the effect still
+   stops by itself within a few seconds (finite duration), but the autocentre
+   stays off until the next `ffbtest`, `send 00000B20` or power cycle.
+
+   **Expect:** the rim turns right in the `+` phase and left in the `-` phase,
+   and the results show `moved +…` then `moved -…`. If it is too gentle to see,
+   try `--force 64`; `--ms` sets the phase length (200–2000).
+
+   To poke at single packets:
+
+   ```powershell
+   .\x360wheel.exe send 00000B7F 00000B10        # gain full, autocentre off
+   .\x360wheel.exe send 00000B20                 # autocentre back on
+   ```
+
+   `send` prints each packet as sent (including the automatic toggle bit on
+   repeats) and the wheel's replies for `--gap` ms (300) after it. It refuses
+   the never-send list unless given `--unsafe`.
+
+Send me the full `ffbtest` output from step 6, and `discover-results.json` from
+step 4 and from each raw run. Between the
 deflection numbers and what you felt, that is enough to work out what the wheel
 responds to and to widen the search in the right direction.
 

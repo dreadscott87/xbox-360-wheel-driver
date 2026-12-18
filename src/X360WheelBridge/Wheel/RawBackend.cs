@@ -433,12 +433,55 @@ public sealed class RawBackend : IWheelBackend
         SendRawPacket(packet);
     }
 
+    /// <summary>
+    /// Sends one packet. Refuses anything on <see cref="WheelProtocol.WhyDangerous"/>'s
+    /// list (power-off, input kill, resets) by throwing.
+    /// </summary>
     public void SendRawPacket(ReadOnlySpan<byte> packet)
+    {
+        string? danger = WheelProtocol.WhyDangerous(packet);
+        if (danger is not null)
+            throw new InvalidOperationException($"refusing to send {WheelProtocol.Hex(packet)}: {danger}");
+        Write(packet);
+    }
+
+    /// <summary>
+    /// Sends one packet with no danger check. Only for `x360wheel send --unsafe`.
+    /// </summary>
+    public void SendRawPacketUnchecked(ReadOnlySpan<byte> packet) => Write(packet);
+
+    private byte[]? _lastEffectPacket;
+
+    /// <summary>
+    /// The wheel drops an effect-channel packet identical to the previous one
+    /// (it treats it as a retransmission). Bit 7 of the report type is a toggle
+    /// it ignores, so a repeat goes out with that bit flipped. Rumble (report
+    /// type 00) is left alone. <see cref="LastSent"/> holds what went out.
+    /// </summary>
+    private void Write(ReadOnlySpan<byte> packet)
     {
         var buffer = packet.ToArray();
         lock (_writeGate)
+        {
+            bool effectChannel = buffer.Length >= 5 && buffer.AsSpan(0, 4).SequenceEqual(WheelProtocol.FfbHeader)
+                                 && (buffer[4] & 0x7F) != 0;
+            if (effectChannel)
+            {
+                if (_lastEffectPacket is not null && _lastEffectPacket.AsSpan().SequenceEqual(buffer))
+                    buffer[4] ^= 0x80;
+                _lastEffectPacket = buffer;
+            }
+            else if (buffer.Length >= 4 && buffer.AsSpan(0, 4).SequenceEqual(WheelProtocol.FfbHeader))
+            {
+                _lastEffectPacket = buffer;   // a rumble packet also counts as "the previous one"
+            }
+            LastSent = buffer;
             WinUsb.Write(_interface, _outPipe, buffer, out _);
+        }
     }
+
+    /// <summary>The bytes of the last packet written (after any toggle), for display.</summary>
+    public byte[]? LastSent { get; private set; }
 
     /// <summary>
     /// Lights this slot's player quadrant solid: xpad's XPAD_360W LED packet

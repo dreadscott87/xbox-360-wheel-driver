@@ -18,6 +18,15 @@ The receiver is the only practical way to reach the wheel; see
 - **[pni]** — from
   [Parts Not Included's wired controller writeup](https://www.partsnotincluded.com/understanding-the-xbox-360-wired-controllers-usb-data/).
 - **[msdn]** — Microsoft documentation.
+- **[x360tw]** — [X360TrueWireless](https://github.com/NewAbbreviations950/X360TrueWireless),
+  `docs/protocol.md`: a Linux driver whose author mapped the wheel's force
+  feedback by probing a real WRW01, with captures. Measured, but on their unit.
+- **[nixxou]** — [x360wheel-ffb](https://github.com/nixxou/x360wheel-ffb),
+  `x360wheel_ffb.py`: a Windows WinUSB bridge (the same setup as this project)
+  driving the wheel with that protocol. Where it and [x360tw] agree byte for
+  byte, treat the claim as reliable.
+- **[patent]** — Microsoft US 8,117,364, which names this wheel and describes
+  its force feedback protocol in general terms (no byte values).
 - **[hw]** — observed on this project's own hardware (WRW wheel on a clone
   `0x0291` receiver, raw WinUSB mode). One unit, so solid for this setup but
   not proven general.
@@ -110,12 +119,13 @@ On the project's receiver and wheel, besides input reports **[hw]**:
 | Packet (first bytes) | When | Meaning |
 | --- | --- | --- |
 | `08 80` | on connect, and in answer to the presence inquiry | pad present (section 2.1) **[xpad]** |
-| `00 F8 01 00 …`, `00 F8 02 00 …` | each time the device is opened | unknown |
-| `00 05 00 F0 00 12 3F FF …` | periodically | unknown |
-| `00 05 00 80 F1 10 7F 28 7F 0C 12 01 00 16 …` | periodically | unknown |
-| `00 00 00 F0 00 …` | about every 2 s | unknown; byte 1 = `0x00`, so no controller data |
+| `00 F8 01 00 …`, `00 F8 02 00 …` | each time the device is opened | unknown; [x360tw] sees them when input happens but is not reported |
+| `00 05 00 F0 00 12 3F FF …` | periodically, and after LED changes | register 10 reply **[x360tw]** |
+| `00 05 00 80 F1 10 7F 28 7F 0C 12 01 00 16 …` | periodically | device state report: byte 4 is register 8 (section 4.0.6) **[x360tw]** |
+| `00 00 00 F0 00 …` | about every 2 s | unknown keep-alive **[x360tw]**; byte 1 = `0x00`, so no controller data |
+| `00 00 00 9S CC`, `00 00 00 AS CC` | after effect-channel packets | acknowledgements (section 4.0.5) **[x360tw]** |
 
-None of the unknown ones has byte 1 = `0x01`, so none is decoded as input.
+None of these has byte 1 = `0x01`, so none is decoded as input.
 `x360wheel monitor --backend Raw` prints each distinct one the first time it
 appears, with a timestamp.
 
@@ -197,6 +207,13 @@ receiver header selecting what the packet is for; the payload follows. **[xpad]*
 **[xpad]**. The wired equivalent is `00 08 00 LL RR 00 00 00`, where byte 0 is
 the packet type and byte 1 the length **[pni]**.
 
+On the **wheel** the two bytes are swapped compared with a controller: byte 5
+drives the small, high-pitched motor and byte 6 the big, deep one
+**[x360tw] [nixxou]**. Rumble never turns or stiffens the rim **[x360tw]**,
+which matches this project's step 3 result (vibration only) **[hw]**. Byte 4 is
+not "always zero" in general: it is the effect channel's report type, and `00`
+selects rumble (section 4.0).
+
 ### 3.2 LED
 
 ```
@@ -257,8 +274,161 @@ with `0x08`, so it is **not** in the `00 00 08` LED / power-off family.
 
 ## 4. The force feedback command
 
-Everything above is settled. This is the part that is not — but the search space
-is far narrower than it first appears, and it is worth setting out why.
+**Update (2026-12):** the force feedback protocol has been found by two other
+projects, independently of this one, and they agree byte for byte. It is an
+effect-upload protocol of exactly the kind section 4.2 below argued could not
+exist. Section 4.0 documents it; it has **not yet been verified on this
+project's wheel** — `x360wheel ffbtest` is the test. Sections 4.1–4.5 are kept
+as the reasoning that led here, with the wrong conclusions marked.
+
+### 4.0 The effect-upload protocol
+
+The wheel stores effects and plays them itself; the host uploads an effect
+block, its parameter blocks, and then sends start/stop and device commands
+**[patent]**. The byte values below are from **[x360tw]** (mapped by probing,
+2026-10-16 to 10-18) and **[nixxou]** (a working Windows bridge), which agree.
+
+#### 4.0.1 Framing
+
+Two packet shapes, both 12 bytes on the same OUT endpoint as rumble:
+
+```
+ 00 00 0B xx  00 00 00 00 00 00 00 00     device control / device gain (header only)
+ 00 01 0F C0  kk  p1 p2 p3 p4 p5 p6 p7     effect channel: report type kk + 7 bytes
+```
+
+The effect channel is the rumble packet: `kk` = `00` is rumble **[x360tw]**.
+Only `00 01 0F C0` reaches it **[x360tw]**.
+
+- **Toggle bit.** Bit 7 of `kk` is ignored (`82` ≡ `02`), and the wheel drops a
+  packet identical to the one before it, treating it as a retransmission. To
+  repeat a packet, flip bit 7 of `kk` **[x360tw]**; the patent describes a toggle
+  bit in every message **[patent]**. `RawBackend` does this automatically for
+  effect-channel packets.
+
+#### 4.0.2 Device control (`00 00 0B xx`)
+
+| `xx` | Meaning |
+| --- | --- |
+| `40`–`7F` | device gain; scales every force, the autocentre's included. `7F` = full **[x360tw] [nixxou]** |
+| `02` | disable motors **[x360tw]** |
+| `03` | stop all effects **[x360tw]** |
+| `04` | reset: enables the motors, clears effect memory, and turns the autocentre back on **[x360tw]** |
+| `05` | pause the play list **[x360tw]** |
+| `10` | autocentre (the wheel's built-in spring) off **[x360tw] [nixxou]** |
+| `20` | autocentre on **[x360tw] [nixxou]** |
+
+Low 3 bits are the patent's standard device control (0 none, 1 enable motors, 2
+disable, 3 stop all, 4 reset, 5 pause, 6 continue) and bits 3–5 the native
+(autocentre) control **[x360tw]**, matching the patent's layout **[patent]**.
+On AC power the wheel runs its autocentre with no host packets at all
+**[x360tw]**.
+
+#### 4.0.3 Constant force
+
+```
+ 00 01 0F C0 02 01 05 01 DD GG 00 01   create: index 01, block control 05, type 01 (constant),
+                                       duration DD, gain GG, start delay 00, loops 01
+ 00 01 0F C0 08 01 MM 00 00 00 00 00   constant parameters: MM = signed 8-bit force
+ 00 01 0F C0 03 01 00 00 00 00 00 00   envelope - REQUIRED, all zero works
+ 00 01 0F C0 0B 08 00 01 00 00 00 00   start index 01
+```
+
+**[x360tw] [nixxou]**. Details:
+
+- **Index 0 is rejected**; use 1 and up **[x360tw]**.
+- **Direction:** `MM` positive turns the rim right (steering +), negative left.
+  `20` sweeps it slowly, `40`–`7F` snaps it to the lock in about a second with
+  the autocentre off **[x360tw]**.
+- **Without the envelope block the effect never plays.** That is why earlier
+  probing (theirs and, implicitly, ours) never moved the rim **[x360tw]**.
+- **Duration** is in roughly 10 ms units; `00` plays until stopped **[x360tw]**.
+  The longest finite value, `FF`, lasted about 2.7 s for [x360tw] and about
+  4.5 s for [nixxou] — they disagree. A finite duration makes the wheel stop by
+  itself if the host dies, which is why [nixxou] uses `FF` and restarts the
+  effect (stop + start; a start while playing does not reset the timer) every
+  3 s.
+- **Gain** (create byte `GG`) scales the force **[x360tw]**.
+- **Live update:** resend only `08 01 MM`; the force changes at once, with no
+  new start **[x360tw] [nixxou]**.
+- **Stop:** `0B 04 00 01` (stop index 1), device control `00 00 0B 03` (stop
+  all), or `0C 01` (free) **[x360tw]**.
+
+#### 4.0.4 Other effects
+
+Create types follow the patent's list: `01` constant, `03`–`07` the five
+periodic waves, `08`–`0B` spring, damper, inertia, friction **[x360tw]
+[patent]**. Parameter report types: `03` envelope, `04` condition
+(`04 ii CP PC NC PS NS DB`: centre, coefficients, saturations, deadband, in the
+patent's order), `07` periodic, `08` constant **[x360tw]**. The spring holds the
+rim firmly; damper, inertia and friction resist only weakly. Periodic and ramp
+blocks are not mapped yet; a ramp can be done by the host with live constant
+updates **[x360tw]**.
+
+Effect operation `0B AA xx I1 I2 I3 …`: 2-bit actions in `AA` for up to three
+effect indices; action 2 (`08` for the first) is start, action 1 (`04`) stop
+**[x360tw]**.
+
+#### 4.0.5 Acknowledgements (IN)
+
+Effect-channel packets with `kk` = `02`–`05`, `07`–`09`, `0B`, `0C` are answered
+with `00 00 00 9S CC` (`AS CC` for `0B`) **[x360tw]**; rumble is not.
+
+| `S` | Meaning |
+| --- | --- |
+| `0` | accepted |
+| `1` | parameter block accepted |
+| `2` | accepted (after a free) |
+| `4` | rejected |
+| `5` | parameter block rejected |
+| `8` | effect memory full |
+
+`CC` is a linear checksum of the 7 payload bytes. For `0B` replies the status
+bit `8` is a sequence toggle, and `CC` carries per-slot "not ready" bits (`01`,
+`02`, `04`) and `20` = play list paused; `80` means the started effects were
+complete **[x360tw]**. Effect memory fills after roughly 55–110 creates even
+with frees in between; a reset (`0B 04`) clears it **[x360tw]**.
+
+#### 4.0.6 Registers and device state
+
+`00 00 0R R0`-style reads return `00 00 00 [reg]X YY` **[x360tw]**. Register 5
+is the device type, `82` for the wheel (`01` for a controller); register 1 is
+battery. Register 8 is the patent's device state report **[x360tw] [patent]**:
+
+| Bit | Meaning |
+| --- | --- |
+| `80` | toggle |
+| `40` | autocentre (native effect) running |
+| `20` | motors enabled |
+| `10` | effect pool empty |
+| `08` | effect pool full |
+
+The periodic `00 05 00 80 F1 …` packets carry it in byte 4 **[x360tw]**.
+
+#### 4.0.7 After a drop-out
+
+When the wheel drops and rejoins (by itself, or after a reset), it has lost all
+host state: send the LED, `0B 04`, the gain and the autocentre setting again,
+and recreate the effects **[x360tw] [nixxou]**. A wheel can also rejoin on a
+different slot after a power cycle **[x360tw]**.
+
+#### 4.0.8 Never send
+
+`WheelProtocol.WhyDangerous` refuses these everywhere (`RawBackend.SendRawPacket`,
+`discover`, `send` without `--unsafe`):
+
+| Packet | Effect |
+| --- | --- |
+| `00 00 08 C0`, `00 01 08 C0` | power the wheel off **[xpad] [x360tw]** |
+| any other `00 xx 08 yy` outside the LED codes `40`–`4D` | the LED / power-off family, kept off-limits as a whole |
+| `00 00 09 41` | stops all input reports until a power cycle **[x360tw]** |
+| `00 03 0F C0 …` | resets the wheel, about **2 s later** **[x360tw]** |
+| `00 00 0F 81`–`BF` | resets the wheel **[x360tw]** |
+
+The delayed `00 03` reset explains this project's own `discover --deep` result:
+the wheel dropped after "command byte 0x04", which was really the reset from
+"command byte 0x03" arriving two seconds late **[hw]**, consistent with
+[x360tw]'s finding that delayed resets get blamed on later probes.
 
 ### 4.1 What a console game could actually send
 
@@ -312,8 +482,12 @@ What the API surface does tell us:
    frame and pushed it out as a pair of numbers. This is why the bridge's job is
    to *collapse* the rich PID effect set a modern game uploads down to a single
    signed torque, which is what `FfbEngine.ComputeTorque` does.
-2. **A richer hidden protocol almost certainly does not exist**, because no game
-   could have driven it.
+2. ~~**A richer hidden protocol almost certainly does not exist**, because no
+   game could have driven it.~~ **Wrong** — see section 4.0: the wheel has a full
+   effect-upload protocol **[x360tw] [nixxou] [patent]**. How console games
+   reached it, given that `XamInputSetState` carries only two magnitudes, is
+   still open; the console's own driver may have built effects from those
+   magnitudes, or titles may have used an interface Xenia does not implement.
 
 ### 4.3 What is inside the wheel
 
@@ -405,6 +579,9 @@ machine, since Wine only declares what it implements.
 
 ### 4.5 What is worth probing
 
+*Superseded by section 4.0. `discover` remains useful for rumble-channel
+questions, and now skips everything on the never-send list.*
+
 `x360wheel discover` walks the space, cheapest first:
 
 1. **The rumble command's two bytes.** Tests whether the firmware routes them to
@@ -439,6 +616,9 @@ deflection of every candidate either way.
 - [XINPUT_VIBRATION](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_vibration) — the whole of XInput's output surface
 - [Xenia](https://github.com/xenia-project/xenia) — `xam_input.cc` and `hid/input.h` establish the console's input API surface
 - [Xbox 360 steering wheel teardown](https://newscrewdriver.com/2018/12/01/xbox-360-steering-wheel-teardown/) — two rumble weights plus a separate force feedback motor
+- [X360TrueWireless](https://github.com/NewAbbreviations950/X360TrueWireless) — `docs/protocol.md` ("Force found 2026-10-18") and `crates/daemon/src/wheel_ff.rs`: the wheel's effect-upload protocol, mapped on hardware. No licence file; only facts are used here, no code
+- [x360wheel-ffb](https://github.com/nixxou/x360wheel-ffb) — `x360wheel_ffb.py`: a WinUSB bridge using the same protocol on Windows. No licence for its own code; only facts are used here
+- US patent 8,117,364 (Microsoft) — names this wheel; describes effect blocks, the toggle bit, device control/gain and the device state report
 - [Logitech DriveFX press release](https://news.logitech.com/press-releases/news-details/2006/Realistic-Racing-for-Xbox-360-Gamers-Logitech-Unveils-DriveFX-Wheel-High-Quality-Design-Axial-Feedback-Technology-Delivers-Exceptional-Racing-Experience/default.aspx) and [review](https://gamingshogun.com/2008/02/05/logitech-drivefx-review/) — a wired 360 FFB wheel driven from the rumble channel
 
 ### Reference implementations worth reading

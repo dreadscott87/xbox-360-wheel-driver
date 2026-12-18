@@ -113,6 +113,16 @@ public static class MotorDiscovery
         Console.WriteLine();
 
         var candidates = BuildCandidates(backend, deep);
+
+        // Never send anything on the danger list (power-off, input kill, the
+        // delayed reset of payload type 03 - which is what dropped the wheel
+        // after "command byte 0x04" on cortana: the reset came ~2 s after 0x03).
+        foreach (var unsafeCandidate in candidates.Where(IsDangerous).ToList())
+        {
+            Console.WriteLine($"Skipping {unsafeCandidate.Label}: " +
+                              WheelProtocol.WhyDangerous(unsafeCandidate.Packet ?? unsafeCandidate.ReleasePacket));
+            candidates.Remove(unsafeCandidate);
+        }
         Console.WriteLine($"Trying {candidates.Count} candidate command(s).");
         Console.WriteLine();
 
@@ -252,6 +262,10 @@ public static class MotorDiscovery
         candidate.SignedDeflection = signed;
         candidate.Deflection = Math.Abs(signed);
     }
+
+    private static bool IsDangerous(ForceCandidate c) =>
+        (c.Packet is not null && WheelProtocol.WhyDangerous(c.Packet) is not null) ||
+        (c.ReleasePacket is not null && WheelProtocol.WhyDangerous(c.ReleasePacket) is not null);
 
     private static void Apply(IWheelBackend backend, ForceCandidate candidate)
     {
