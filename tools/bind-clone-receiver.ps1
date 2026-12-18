@@ -486,7 +486,7 @@ public static class XusbBinder {
         }
         if (path == null) return "no " + cls.ToString("B") + " interface is present for " + instanceId;
 
-        IntPtr h = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
+        IntPtr h = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000080, IntPtr.Zero);
         if (h == INVALID_HANDLE) return Fail("CreateFile(" + path + ")").Message;
         try {
             IntPtr iface;

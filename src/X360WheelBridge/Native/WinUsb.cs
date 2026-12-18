@@ -196,7 +196,7 @@ internal static class WinUsb
     public static SafeFileHandle Open(string devicePath)
         => CreateFile(devicePath, GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL, IntPtr.Zero);
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, IntPtr.Zero);
 
     public static bool Initialize(SafeFileHandle device, out IntPtr handle)
         => WinUsb_Initialize(device, out handle);
