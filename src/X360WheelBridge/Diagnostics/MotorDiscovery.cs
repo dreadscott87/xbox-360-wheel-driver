@@ -41,6 +41,9 @@ public sealed class ForceCandidate
 
     /// <summary>The wheel disconnected during this candidate; the result is void.</summary>
     public bool Lost { get; set; }
+
+    /// <summary>False if the run stopped before this candidate was tried.</summary>
+    public bool Tried { get; set; }
 }
 
 /// <summary>
@@ -113,15 +116,40 @@ public static class MotorDiscovery
         Console.WriteLine($"Trying {candidates.Count} candidate command(s).");
         Console.WriteLine();
 
-        foreach (var candidate in candidates)
+        string? stoppedAt = null;
+        for (int i = 0; i < candidates.Count; i++)
         {
+            var candidate = candidates[i];
             Console.Write($"  {candidate.Label,-46} ");
             Measure(backend, candidate, baseline);
+            candidate.Tried = true;
+
             if (candidate.Lost)
             {
-                Console.WriteLine("wheel disconnected - stopping here, results so far are kept.");
-                break;
+                Console.WriteLine("WHEEL DISCONNECTED during this candidate.");
+                // Wait for the wheel's own auto-reconnect, then offer to go on
+                // from the next candidate with a fresh resting position.
+                if (!WaitForReconnect(backend, out double newBaseline, out double newNoise))
+                {
+                    stoppedAt = candidate.Label;
+                    Console.WriteLine("  It did not come back within 10 s. Stopping; results so far are kept.");
+                    break;
+                }
+                if (i + 1 >= candidates.Count)
+                    break;
+                Console.Write($"  Continue from the next candidate ({candidates[i + 1].Label})? [Y/n] ");
+                if ((Console.ReadLine() ?? "").Trim().StartsWith("n", StringComparison.OrdinalIgnoreCase))
+                {
+                    stoppedAt = candidate.Label;
+                    break;
+                }
+                baseline = newBaseline;
+                noise = newNoise;
+                threshold = Math.Max(noise * 4.0, 0.02);
+                Console.WriteLine($"  New resting position {baseline:+0.000;-0.000}, threshold {threshold:0.000}.");
+                continue;
             }
+
             Console.Write($"deflection {candidate.Deflection:0.000} ({candidate.FreshReports} reports) ");
 
             if (candidate.Deflection > threshold)
@@ -133,7 +161,10 @@ public static class MotorDiscovery
                 Console.Write("      Did you feel resistance or force? [y/N/q] ");
                 string answer = (Console.ReadLine() ?? "").Trim().ToLowerInvariant();
                 if (answer == "q")
+                {
+                    stoppedAt = candidate.Label;
                     break;
+                }
                 candidate.UserFeltIt = answer.StartsWith("y");
             }
             else
@@ -142,12 +173,43 @@ public static class MotorDiscovery
             }
         }
 
+        var lostOn = candidates.Where(c => c.Lost).Select(c => c.Label).ToList();
+        if (lostOn.Count > 0)
+            Console.WriteLine($"\nThe wheel disconnected during: {string.Join("; ", lostOn)}");
+        int untried = candidates.Count(c => !c.Tried);
+        if (untried > 0)
+            Console.WriteLine($"Stopped after '{stoppedAt}'; {untried} candidate(s) were not tried.");
+
         backend.StopForce();
         WriteLog(backend, candidates, baseline, noise, threshold, deep, interactive);
         return Report(config, candidates, threshold);
     }
 
     // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// After a disconnect: waits up to 10 s for the wheel to reconnect, then
+    /// for a fresh report (the position may have changed, so the old one is
+    /// not reused), and re-measures the resting position.
+    /// </summary>
+    private static bool WaitForReconnect(IWheelBackend backend, out double baseline, out double noise)
+    {
+        baseline = 0;
+        noise = 0.002;
+        backend.StopForce();
+        Console.WriteLine("  Waiting up to 10 s for it to reconnect...");
+        var clock = Stopwatch.StartNew();
+        while (backend.LinkState == WheelLinkState.Disconnected && clock.ElapsedMilliseconds < 10_000)
+            Thread.Sleep(50);
+        if (backend.LinkState == WheelLinkState.Disconnected)
+            return false;
+
+        Console.WriteLine("  Reconnected. Re-centre the wheel and take your hands off it.");
+        if (!WheelState.WaitForReport(backend, out _, timeoutMs: 30_000, prompt: true))
+            return false;
+        (baseline, noise) = MeasureBaseline(backend);
+        return true;
+    }
 
     private static (double Centre, double Noise) MeasureBaseline(IWheelBackend backend)
     {
@@ -349,6 +411,7 @@ public static class MotorDiscovery
                     c.UserFeltIt,
                     c.FreshReports,
                     c.Lost,
+                    c.Tried,
                 }),
             };
 
@@ -370,6 +433,7 @@ public static class MotorDiscovery
         Console.WriteLine("-------");
 
         var ranked = candidates
+            .Where(c => c.Tried && !c.Lost)
             .OrderByDescending(c => c.UserFeltIt)
             .ThenByDescending(c => c.Deflection)
             .ToList();

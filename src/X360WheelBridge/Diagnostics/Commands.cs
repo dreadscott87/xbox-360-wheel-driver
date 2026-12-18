@@ -209,7 +209,10 @@ public static class Commands
             if (raw is not null && !verbose)
             {
                 foreach (string hex in raw.DrainOtherPackets())
-                    Console.WriteLine($"\r{("non-input packet: " + hex),-blank}");
+                {
+                    string note = $"{DateTime.Now:HH:mm:ss.fff} non-input packet (first time seen): {hex}";
+                    Console.WriteLine($"\r{note,-blank}");
+                }
             }
 
             string line;

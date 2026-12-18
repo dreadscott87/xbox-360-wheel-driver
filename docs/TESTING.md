@@ -240,6 +240,10 @@ That is the expected outcome, and the point at which raw mode earns its keep.
    brake once first, so it has the real resting position. Each candidate shows
    how many new reports arrived while it was applied: `0 reports` means nothing
    on the wheel moved at all.
+   If the wheel disconnects mid-run (the `--deep` candidate "command byte 0x04"
+   does this), discover waits up to 10 s for it to reconnect, asks for another
+   brake tap, and offers to carry on from the next candidate. The results file
+   marks `Lost` and `Tried` per candidate.
 5. `.\x360wheel.exe discover --backend Raw --deep --interactive` — undocumented
    command bytes as well. Slowest, but a genuine candidate: if the force motor
    was addressed separately from the rumble weights, a distinct wire command is

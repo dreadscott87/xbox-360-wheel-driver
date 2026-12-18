@@ -58,9 +58,13 @@ public sealed class RawBackend : IWheelBackend
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _otherPackets = new();
     private readonly HashSet<string> _otherSeen = new();
 
+    private readonly int _slot;
+    private readonly object _writeGate = new();
+
     private RawBackend(SafeFileHandle device, IntPtr rootInterface, IntPtr iface,
-        byte inPipe, byte outPipe, string description, FfbConfig ffb)
+        byte inPipe, byte outPipe, string description, FfbConfig ffb, int slot)
     {
+        _slot = Math.Clamp(slot, 0, 3);
         _device = device;
         _rootInterface = rootInterface;
         _interface = iface;
@@ -75,8 +79,12 @@ public sealed class RawBackend : IWheelBackend
         _reader.Start();
 
         // Ask the receiver whether a pad is bound to this slot, so a wheel that
-        // is connected but idle is not mistaken for one that is absent.
+        // is connected but idle is not mistaken for one that is absent, and
+        // light the player LED: nothing else does in raw mode, and without it
+        // the ring keeps flashing as if still searching. The LED is sent again
+        // on every connect (see ProcessPacket).
         RequestPresence();
+        SetLed();
     }
 
     public string Name => "Raw (WinUSB)";
@@ -261,7 +269,7 @@ public sealed class RawBackend : IWheelBackend
 
             error = "";
             return new RawBackend(device, root, iface, inPipe, outPipe,
-                $"{name}, pad slot {padIndex}, IN 0x{inPipe:X2} / OUT 0x{outPipe:X2}", ffb);
+                $"{name}, pad slot {padIndex}, IN 0x{inPipe:X2} / OUT 0x{outPipe:X2}", ffb, padIndex);
         }
 
         error = string.Join(Environment.NewLine, problems);
@@ -328,7 +336,9 @@ public sealed class RawBackend : IWheelBackend
         {
             if ((d[1] & 0x80) != 0)
             {
-                _presence = Presence.Present;
+                // Connected (or reconnected). No report yet: _hasReport stays
+                // false until the wheel sends one, since it may have moved.
+                MarkPresent();
             }
             else
             {
@@ -368,7 +378,20 @@ public sealed class RawBackend : IWheelBackend
         }
         Interlocked.Exchange(ref _lastReportTicks, System.Diagnostics.Stopwatch.GetTimestamp());
         _hasReport = true;
+        MarkPresent();
+    }
+
+    /// <summary>
+    /// Records the pad as present; on a transition from absent/unknown, lights
+    /// the player LED again (the wheel forgets it on every reconnect). The
+    /// write is done off the reader thread so reading never waits on it.
+    /// </summary>
+    private void MarkPresent()
+    {
+        if (_presence == Presence.Present)
+            return;
         _presence = Presence.Present;
+        ThreadPool.QueueUserWorkItem(_ => { try { if (_running) SetLed(); } catch { /* best effort */ } });
     }
 
     private void NoteOther(ReadOnlySpan<byte> d)
@@ -413,15 +436,32 @@ public sealed class RawBackend : IWheelBackend
     public void SendRawPacket(ReadOnlySpan<byte> packet)
     {
         var buffer = packet.ToArray();
-        WinUsb.Write(_interface, _outPipe, buffer, out _);
+        lock (_writeGate)
+            WinUsb.Write(_interface, _outPipe, buffer, out _);
     }
 
-    /// <summary>Lights the player-number quadrant, so the wheel shows it is bound.</summary>
-    public void SetLed(int slot)
+    /// <summary>
+    /// Lights this slot's player quadrant solid: xpad's XPAD_360W LED packet
+    /// 00 00 08 (0x40 + code), code 6..9 = "player 1..4 on".
+    /// </summary>
+    /// <remarks>
+    /// This is the 00 00 08 family that discover must never probe, because
+    /// 00 00 08 C0 switches the wheel off. Here the byte is fixed and checked:
+    /// only 0x46-0x49 can be sent.
+    /// </remarks>
+    public void SetLed()
     {
-        // 0x40 + n selects an LED animation; 2..5 light quadrants 1..4.
-        byte command = (byte)(0x40 + Math.Clamp(slot, 0, 3) + 2);
+        byte command = LedCommandByte(_slot);
         SendRawPacket(new byte[] { 0x00, 0x00, 0x08, command, 0, 0, 0, 0, 0, 0, 0, 0 });
+    }
+
+    /// <summary>Byte 3 of the LED packet for a slot: 0x46-0x49, never anything else.</summary>
+    internal static byte LedCommandByte(int slot)
+    {
+        byte command = (byte)(0x40 + 6 + Math.Clamp(slot, 0, 3));
+        if (command < 0x46 || command > 0x49)
+            throw new InvalidOperationException($"refusing LED byte 0x{command:X2}: only 0x46-0x49 are allowed (0xC0 is power-off)");
+        return command;
     }
 
     public void StopForce()

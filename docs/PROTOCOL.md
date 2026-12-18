@@ -96,10 +96,28 @@ packet). This is the same layout the wired controller uses. **[xpad]**
 | 12 | 2 | Right stick Y, signed 16-bit little-endian |
 
 A report whose byte 0 is not `0x00` is not an input report and must be
-discarded. The bridge also discards a report whose length byte is under 8 (too
-short to hold the steering field), so a short status packet can never be read
-as "steering centred, pedals up" **[unverified]** — a defensive filter, not a
-documented rule.
+discarded.
+
+On the wheel, offset 1 is **not** a usable length: real input reports arrive
+as `00 01 00 F0 00 02 …` with byte 5 (report offset 1) reading `0x02` while the
+steering at bytes 10–11 is valid **[hw]**. A filter on that byte dropped every
+report, so the bridge checks only byte 1 = `0x01` and report type `0x00`.
+
+### 2.1.1 Other packets seen on the wire
+
+On the project's receiver and wheel, besides input reports **[hw]**:
+
+| Packet (first bytes) | When | Meaning |
+| --- | --- | --- |
+| `08 80` | on connect, and in answer to the presence inquiry | pad present (section 2.1) **[xpad]** |
+| `00 F8 01 00 …`, `00 F8 02 00 …` | each time the device is opened | unknown |
+| `00 05 00 F0 00 12 3F FF …` | periodically | unknown |
+| `00 05 00 80 F1 10 7F 28 7F 0C 12 01 00 16 …` | periodically | unknown |
+| `00 00 00 F0 00 …` | about every 2 s | unknown; byte 1 = `0x00`, so no controller data |
+
+None of the unknown ones has byte 1 = `0x01`, so none is decoded as input.
+`x360wheel monitor --backend Raw` prints each distinct one the first time it
+appears, with a timestamp.
 
 ### 2.2.1 Reports are sent only on change
 
@@ -111,6 +129,11 @@ only reliable disconnect signal is a presence packet with bit 7 of byte 1 clear
 (section 2.1). After opening, nothing is known until the first report; tapping
 a pedal makes the wheel send a full report, steering included, without turning
 the wheel.
+
+The wheel also drops and reconnects by itself now and then — reliably after the
+`--deep` candidate `00 04 0F C0 00 FF FF …` ("command byte 0x04") **[hw]**. After
+a reconnect it has to be sent the LED command again (section 3.2), and its
+position is unknown until it sends a fresh report.
 
 ### 2.3 Button bits
 
@@ -179,12 +202,29 @@ the packet type and byte 1 the length **[pni]**.
 ```
  00 00 08 4n 00 00 00 00 00 00 00 00
           ^
-          +-- 0x40 + command, command taken modulo 16
+          +-- 0x40 + command
 ```
 
-**[xpad]**. Commands `2`–`5` light quadrants 1–4 solid — xpad uses
-`(pad_nr % 4) + 2` to show the player number. The remaining codes drive various
-blink and rotate animations **[unverified]**; this project only uses `2`–`5`.
+**[xpad]** (`xpad_send_led_command`, `XTYPE_XBOX360W` case: byte 3 is
+`0x40 + (command % 0x0e)`). The command codes, from the table in xpad's
+comments:
+
+| Code | Ring |
+| --- | --- |
+| 0 | off |
+| 1 | all blink, then previous setting |
+| 2–5 | quadrant 1–4 flashes, then on |
+| 6–9 | quadrant 1–4 on |
+| 10 | rotate |
+| 11 | blink, based on previous setting |
+| 12 | slow blink, based on previous setting |
+| 13 | rotate with two lights |
+
+xpad itself sends `(pad_nr % 4) + 2` (flash, then on) when a pad connects. The
+bridge sends `6 + slot` (byte 3 = `0x46`–`0x49`, quadrant on) after opening and
+again on every connect, because in raw mode nothing else does and the wheel's
+ring otherwise keeps flashing as if still searching **[hw]**. The helper
+refuses any other byte, so it can never emit `0xC0` (section 3.3).
 
 The wired equivalent is `01 03 nn` **[pni]**.
 

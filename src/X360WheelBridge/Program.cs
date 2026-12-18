@@ -199,8 +199,7 @@ IWheelBackend? OpenBackend(AppConfig cfg)
         var raw = RawBackend.Open(cfg.RawPadIndex, cfg.Ffb, out string rawError);
         if (raw is not null)
         {
-            raw.SetLed(cfg.RawPadIndex);
-            return raw;
+            return raw;   // it lights its own player LED on open and on every reconnect
         }
         errors.Add(rawError);
 
