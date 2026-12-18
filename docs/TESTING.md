@@ -223,11 +223,16 @@ wheel (−127…127, + = right).
 - what the `--verbose` log says the game is creating — constant force, spring,
   damper, periodic
 - what the wheel actually does
-- **rumble texture** (`Ffb.RumbleMode`, `Texture` by default): `rmb s/b` in the
-  status line is the two rumble bytes. Drive over kerbs, rough surfaces, hit
-  something. Report whether the rumble is felt, whether it is too much
-  (`Ffb.RumbleGain`) or too faint (`Ffb.RumbleFloorPercent`), and whether the
-  steering force feels the same as with `"RumbleMode": "Off"`
+- **rumble texture** (`Ffb.RumbleMode`, `Auto` by default): `rmb s/b` in the
+  status line is the two rumble bytes, and `upd N/s` is how many force
+  updates per second the game really sends. Report that number. Drive over
+  kerbs and rough surfaces, and hit something. Report:
+  - whether the rumble is felt;
+  - whether it is too much (`Ffb.RumbleGain`) or too faint
+    (`Ffb.RumbleFloorPercent`);
+  - whether smooth road stays silent (if not, raise
+    `Ffb.RumbleTextureThreshold`, default 0.03);
+  - whether the steering force feels the same as with `"RumbleMode": "Off"`.
 - **buttons**: with `Input.ButtonDebounceMs` at 20, tap X (the contact that
   bounced) in `joy.cpl` and check it gives one press per tap. If it still
   doubles up, try 40

@@ -87,7 +87,7 @@ public sealed class RawBackend : IWheelBackend
         (_forceTemplate, _leftIndex, _rightIndex) = ParseForceTemplate(ffb.RawForcePacket);
         if (ffb.RawForceMode == RawForceMode.Effect)
             _effect = new EffectForceOutput(packet => SendRawPacket(packet), ffb);
-        _rumbleGain = ffb.RumbleMode == RumbleMode.Texture ? 1.0 : 0.0;
+        _rumbleGain = ffb.RumbleMode != RumbleMode.Off ? 1.0 : 0.0;
         _rumbleFloorPercent = ffb.RumbleFloorPercent;
 
         _reader = new Thread(ReadLoop) { IsBackground = true, Name = "wheelbridge-usb-reader" };

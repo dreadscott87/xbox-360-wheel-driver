@@ -69,11 +69,20 @@ public sealed class FfbEngine
     private int _lastActiveCount;
     private double _lastRumbleSmall;
     private double _lastRumbleBig;
+    private readonly TextureExtractor _texture;
+
+    // Open-loop parameter reports (constant, ramp, periodic) per second: how
+    // often the game actually refreshes the forces texture is taken from.
+    private long _paramReports;
+    private long _paramReportsAtWindow;
+    private double _paramWindowStartMs = double.NaN;
+    private double _paramRate;
 
     public FfbEngine(FfbConfig config, Action<string>? log = null)
     {
         _config = config;
         _log = log;
+        _texture = new TextureExtractor(config.RumbleTextureThreshold);
         for (int i = 0; i < MaxEffects; i++)
             _effects[i] = new FfbEffectState();
     }
@@ -232,6 +241,7 @@ public sealed class FfbEngine
     {
         lock (_gate)
         {
+            _paramReports++;
             var e = Effect(c.EffectBlockIndex);
             if (e is null) return;
             InferType(e, c.EffectBlockIndex, FfbEffectType.Constant);
@@ -275,6 +285,7 @@ public sealed class FfbEngine
     {
         lock (_gate)
         {
+            _paramReports++;
             var e = Effect(r.EffectBlockIndex);
             if (e is null) return;
             InferType(e, r.EffectBlockIndex, FfbEffectType.Ramp);
@@ -294,6 +305,7 @@ public sealed class FfbEngine
     {
         lock (_gate)
         {
+            _paramReports++;
             var e = Effect(p.EffectBlockIndex);
             if (e is null) return;
             // The real waveform is unknown; sine is the placeholder.
@@ -463,7 +475,18 @@ public sealed class FfbEngine
             _lastTorque = 0;
             _lastActiveCount = 0;
             _lastRumbleSmall = _lastRumbleBig = 0;
+            _texture.Reset();
         }
+    }
+
+    /// <summary>
+    /// Open-loop parameter reports (constant, ramp, periodic) per second over
+    /// the last second or so: how often the game really updates its forces,
+    /// which bounds the texture that can be recovered from them.
+    /// </summary>
+    public double ParameterReportsPerSecond
+    {
+        get { lock (_gate) return _paramRate; }
     }
 
     /// <summary>
@@ -493,6 +516,7 @@ public sealed class FfbEngine
         double total = 0;
         int active = 0;
         double rumbleSmall = 0, rumbleBig = 0;
+        double openLoop = 0;   // game force from non-condition effects, for texture
 
         lock (_gate)
         {
@@ -501,7 +525,20 @@ public sealed class FfbEngine
                 _lastActiveCount = 0;
                 _lastTorque = 0;
                 _lastRumbleSmall = _lastRumbleBig = 0;
+                _texture.Reset();
                 return 0;
+            }
+
+            if (double.IsNaN(_paramWindowStartMs) || nowMs < _paramWindowStartMs)
+            {
+                _paramWindowStartMs = nowMs;
+                _paramReportsAtWindow = _paramReports;
+            }
+            else if (nowMs - _paramWindowStartMs >= 1000)
+            {
+                _paramRate = (_paramReports - _paramReportsAtWindow) * 1000.0 / (nowMs - _paramWindowStartMs);
+                _paramWindowStartMs = nowMs;
+                _paramReportsAtWindow = _paramReports;
             }
 
             for (int i = 1; i < MaxEffects; i++)
@@ -531,6 +568,14 @@ public sealed class FfbEngine
                     else rumbleBig += level;
                 }
 
+                // Texture from the force signal itself: open-loop effects
+                // only. Conditions (spring, damper...) react to the wheel's
+                // own motion, quantisation noise included, so their
+                // high-frequency content would be the motor feeding back on
+                // itself, not the road.
+                if (!e.IsCondition)
+                    openLoop += force * e.Gain * TypeGain(e.Type);
+
                 if (force == 0)
                 {
                     active++;
@@ -554,6 +599,13 @@ public sealed class FfbEngine
 
             _lastActiveCount = active;
             _lastTorque = total;
+            if (_config.RumbleMode == RumbleMode.Auto)
+            {
+                _texture.Threshold = _config.RumbleTextureThreshold;
+                var (texSmall, texBig) = _texture.Update(openLoop, nowMs);
+                rumbleSmall = Math.Max(rumbleSmall, texSmall);
+                rumbleBig = Math.Max(rumbleBig, texBig);
+            }
             double rumbleScale = _deviceGain * _config.RumbleGain;
             _lastRumbleSmall = Math.Clamp(rumbleSmall * rumbleScale, 0.0, 1.0);
             _lastRumbleBig = Math.Clamp(rumbleBig * rumbleScale, 0.0, 1.0);

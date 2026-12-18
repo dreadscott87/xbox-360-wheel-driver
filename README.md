@@ -228,7 +228,8 @@ The settings that matter most:
 | `Ffb.KeepWheelAutocentre` | `false` | Leave the wheel's built-in centring on while the bridge drives forces. Off by default, because it fights the game. It is always switched back on at exit. |
 | `Ffb.UpdateHz` | `100` | How often torque is computed. Effect mode sends an update only when the value changes, at most every 8 ms. |
 | `Ffb.ResendIntervalMs` | `250` | Effect mode also re-sends a non-zero magnitude this often even when unchanged. |
-| `Ffb.RumbleMode` | `Texture` | Effect mode: also drive the rumble motors with texture (see below). `Off` keeps them silent. |
+| `Ffb.RumbleMode` | `Auto` | Effect mode: also drive the rumble motors with texture (see below). `Texture` uses only periodic effects and impacts; `Off` keeps them silent. |
+| `Ffb.RumbleTextureThreshold` | `0.03` | `Auto`: dead zone for texture taken from the force signal. Raise if smooth road buzzes, lower if kerbs aren't felt. 0–0.1. |
 | `Ffb.RumbleGain` | `1.0` | Rumble strength, 0–4. |
 | `Ffb.RumbleMinFrequencyHz` | `15` | Periodic effects at or above this frequency count as texture. |
 | `Ffb.RumbleHighFrequencyHz` | `40` | Texture at or above this goes to the small motor, below it to the big one. |
@@ -242,8 +243,22 @@ steering motor gets the full torque as before, and texture is copied to the
 rumble motors as well. Texture means periodic effects (sine, square, triangle,
 sawtooth) at road-noise and engine frequencies, plus short constant or ramp
 "kicks" from collisions and kerbs. High frequencies go to the small motor and
-lower ones, and impacts, to the big one. The status line's `rmb s/b` shows the
-two bytes sent.
+lower ones, and impacts, to the big one.
+
+Many games, Assetto Corsa EVO among them, use no periodic effects at all. They
+carry every bump and kerb as fast changes in one constant force. `Auto` (the
+default) therefore also takes texture from the game's force signal:
+
+- It high-passes the signal at 10 Hz (second order), which removes the
+  steering load.
+- It follows the envelope with a 5 ms attack and 60 ms release.
+- Steps and spikes go to the big motor, and sustained buzz to the small one.
+- A dead zone, `Ffb.RumbleTextureThreshold`, keeps steady driving silent.
+
+The louder of the two sources wins. Games update their forces only about
+30–60 times a second, so the signal carries nothing above roughly 15–30 Hz.
+The status line shows that rate as `upd N/s`, and the two rumble bytes sent
+as `rmb s/b`.
 
 `Ffb.OutputMode` applies only to rumble output (XInput, or raw `RumblePacket`
 mode). Effect mode always sends a signed torque. For rumble output:
@@ -371,7 +386,8 @@ hint when they see this.
 needs a minimum drive to move at all.
 
 **The wheel fights the wrong way.** Set `Ffb.InvertForce` to true, or use the
-game's own invert-force-feedback option.
+game's own invert-force-feedback option. Assetto Corsa EVO needs
+`InvertForce: true`.
 
 **Games see two wheels.** Install HidHide, hide the physical device, and
 allow-list `WheelBridge.exe`.

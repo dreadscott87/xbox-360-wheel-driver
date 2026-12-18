@@ -529,5 +529,76 @@ Console.WriteLine("Effects the bridge never saw created (restart under a running
 }
 
 Console.WriteLine();
+Console.WriteLine("Rumble texture from the force signal");
+{
+    // Runs a game force through the extractor the way the bridge does:
+    // the game updates every updMs (sample and hold), the bridge samples
+    // every 10 ms. Returns the peak levels after the first 200 ms.
+    (double Small, double Big) Peak(Func<double, double> game, double ms = 3000, double updMs = 25, double from = 200)
+    {
+        var x = new TextureExtractor(0.03);
+        double small = 0, big = 0;
+        for (double t = 0; t <= ms; t += 10)
+        {
+            var (s, b) = x.Update(game(Math.Floor(t / updMs) * updMs), t);
+            if (t >= from) { small = Math.Max(small, s); big = Math.Max(big, b); }
+        }
+        return (small, big);
+    }
+
+    var steady = Peak(_ => 0.5);
+    Check("steady torque: silent", steady.Small == 0 && steady.Big == 0, $"{steady}");
+    var cornering = Peak(t => 0.5 * Math.Sin(2 * Math.PI * 0.5 * t / 1000));
+    Check("slow 0.5 Hz steering load: silent", cornering.Small == 0 && cornering.Big == 0, $"{cornering}");
+    var swing = Peak(t => 1.0 * Math.Sin(2 * Math.PI * 1.0 * t / 1000));
+    Check("full-scale 1 Hz swing: silent", swing.Small == 0 && swing.Big == 0, $"{swing}");
+    var ramp = Peak(t => Math.Min(1.0, t / 2000));
+    Check("ramp to full over 2 s: silent", ramp.Small == 0 && ramp.Big == 0, $"{ramp}");
+    var tiny = Peak(t => 0.4 + ((int)(t / 25) % 2 == 0 ? -0.01 : 0.01));
+    Check("+-0.01 jitter: under the dead zone", tiny.Small == 0 && tiny.Big == 0, $"{tiny}");
+
+    var step = Peak(t => t >= 1000 ? 0.2 : 0.0);
+    Check("a 0.2 step kicks the big motor", step.Big > 0.2 && step.Small == 0, $"{step}");
+    var settled = Peak(t => t >= 1000 ? 0.2 : 0.0, from: 1200);
+    Check("and it is silent again 200 ms later", settled.Small == 0 && settled.Big == 0, $"{settled}");
+    var kerb = Peak(t => 0.4 + ((int)(t / 25) % 2 == 0 ? -0.1 : 0.1));
+    Check("+-0.1 kerb buzz at 20 Hz: small motor", kerb.Small > 0.2, $"{kerb}");
+    var kerb60 = Peak(t => 0.4 + ((int)(t / 16) % 2 == 0 ? -0.1 : 0.1), updMs: 16);
+    Check("same at a 60 Hz update rate: small motor", kerb60.Small > 0.2, $"{kerb60}");
+    var spikes = Peak(t => 0.3 + ((int)(t / 40) % 4 == 0 ? 0.15 : 0.0));
+    Check("a spike train: big motor", spikes.Big > 0.1, $"{spikes}");
+
+    // Through the engine: one constant effect, as AC EVO uses.
+    FfbEngine Engine(RumbleMode mode)
+    {
+        var engine = new FfbEngine(new FfbConfig { RumbleMode = mode });
+        engine.ApplyEffectReport(new FfbEffReport
+        {
+            EffectBlockIndex = 1, EffectType = FfbEffectType.Constant, Duration = 0xFFFF, Gain = 255, Polar = 1, Direction = 0x2000,
+        });
+        engine.ApplyOperation(new FfbEffOp { EffectBlockIndex = 1, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
+        return engine;
+    }
+    (double Small, double Big) Drive(FfbEngine engine, Func<double, int> magnitude)
+    {
+        double small = 0, big = 0;
+        for (double t = 0; t <= 2000; t += 10)
+        {
+            if ((int)t % 30 == 0)   // the game updates about every 30 ms
+                engine.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 1, Magnitude = magnitude(t) });
+            engine.ComputeTorque(still, t);
+            if (t >= 200) { small = Math.Max(small, engine.Rumble.Small); big = Math.Max(big, engine.Rumble.Big); }
+        }
+        return (small, big);
+    }
+    var held = Drive(Engine(RumbleMode.Auto), _ => 4000);
+    Check("engine, steady constant: no rumble", held.Small == 0 && held.Big == 0, $"{held}");
+    var bumps = Drive(Engine(RumbleMode.Auto), t => t >= 1000 && (int)(t / 60) % 2 == 0 ? 5500 : 4000);
+    Check("engine, bumpy constant: rumble", bumps.Small > 0 || bumps.Big > 0, $"{bumps}");
+    var oldMode = Drive(Engine(RumbleMode.Texture), t => t >= 1000 && (int)(t / 60) % 2 == 0 ? 5500 : 4000);
+    Check("engine, Texture mode ignores the force signal", oldMode.Small == 0 && oldMode.Big == 0, $"{oldMode}");
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

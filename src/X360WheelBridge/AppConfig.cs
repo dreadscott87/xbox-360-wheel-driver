@@ -38,17 +38,25 @@ public enum RawForceMode
     RumblePacket,
 }
 
-/// <summary>Whether texture effects also drive the wheel's two rumble motors.</summary>
+/// <summary>Whether texture also drives the wheel's two rumble motors.</summary>
 public enum RumbleMode
 {
     /// <summary>Rumble motors stay silent; everything goes to the steering motor.</summary>
     Off,
 
     /// <summary>
-    /// Raw + Effect mode: high-frequency periodic effects and short impacts
-    /// also drive the rumble motors. The steering torque is unchanged.
+    /// Raw + Effect mode: only high-frequency periodic effects and short
+    /// impacts drive the rumble motors.
     /// </summary>
     Texture,
+
+    /// <summary>
+    /// Texture plus texture taken from the game's force signal itself (fast
+    /// changes in a constant force: kerbs, road noise, bumps). The louder
+    /// of the two wins. For games such as Assetto Corsa EVO that use one
+    /// constant force for everything. The default.
+    /// </summary>
+    Auto,
 }
 
 public enum WheelBackendKind
@@ -188,8 +196,18 @@ public sealed class FfbConfig
     /// <summary>
     /// Raw + Effect: route texture to the rumble motors as well (road noise,
     /// kerbs, engine vibration, impacts). The steering torque is not changed.
+    /// Off, Texture (periodic effects and short impacts), or Auto (that plus
+    /// texture taken from the force signal).
     /// </summary>
-    public RumbleMode RumbleMode { get; set; } = RumbleMode.Texture;
+    public RumbleMode RumbleMode { get; set; } = RumbleMode.Auto;
+
+    /// <summary>
+    /// Auto mode: dead zone for texture taken from the force signal, in
+    /// torque units (0..1 of full scale) after the 10 Hz high-pass. Raise
+    /// it if the rumble buzzes on smooth road; lower it if kerbs are not
+    /// felt. Full rumble is reached at 0.12.
+    /// </summary>
+    public double RumbleTextureThreshold { get; set; } = 0.03;
 
     /// <summary>Scales the rumble level, 0 (none) to 4.</summary>
     public double RumbleGain { get; set; } = 1.0;
@@ -379,6 +397,7 @@ public sealed class AppConfig
         Ffb.OutputSmoothing = Math.Clamp(Ffb.OutputSmoothing, 0.0, 0.95);
         Ffb.WheelDeviceGain = Math.Clamp(Ffb.WheelDeviceGain, 0x40, 0x7F);
         Ffb.RumbleGain = Math.Clamp(Ffb.RumbleGain, 0.0, 4.0);
+        Ffb.RumbleTextureThreshold = Math.Clamp(Ffb.RumbleTextureThreshold, 0.0, 0.1);
         Ffb.RumbleMinFrequencyHz = Math.Clamp(Ffb.RumbleMinFrequencyHz, 1.0, 500.0);
         Ffb.RumbleHighFrequencyHz = Math.Clamp(Ffb.RumbleHighFrequencyHz, 1.0, 1000.0);
         Ffb.RumbleImpactMaxMs = Math.Clamp(Ffb.RumbleImpactMaxMs, 0, 2000);

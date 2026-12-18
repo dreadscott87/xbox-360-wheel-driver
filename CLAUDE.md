@@ -22,8 +22,8 @@ engine infers an effect's type from its parameter reports (`InferType`),
 because the game never re-uploads them. Buttons
 all map correctly (an earlier "dead Y" was the connected-but-silent state,
 PROTOCOL.md 2.1.2, which only a Guide-hold power cycle clears; `run`/`monitor`
-hint at it via `InputStallDetector`). X bounces, hence `Input.ButtonDebounceMs`. Still being verified: the force sign in games
-(`InvertForce` false so far) and rumble texture. Follow `docs/TESTING.md`.
+hint at it via `InputStallDetector`). X bounces, hence `Input.ButtonDebounceMs`. Still being verified: rumble texture from the
+force signal (`RumbleMode: Auto`). Follow `docs/TESTING.md`.
 
 Config: `%APPDATA%\WheelBridge\config.json`, falling back to `config.json`
 next to the exe for portable use (`AppConfig.ResolvePath`).
@@ -44,10 +44,15 @@ Verified on hardware: `ffbtest` with +32 drove the rim to full right, −32 to f
 left, and 0 held it still.
 
 `run` on the Raw backend keeps one constant effect alive (`EffectForceOutput`)
-and streams the engine's signed torque into it. With `Ffb.RumbleMode =
-Texture`, high-frequency periodic effects and short impacts are also copied
-to the rumble motors (`FfbEngine.Rumble`, `RawBackend.SetRumble`). The torque
-is unaffected. XInput can only rumble.
+and streams the engine's signed torque into it. Rumble (`FfbEngine.Rumble`,
+`RawBackend.SetRumble`), with the torque unaffected:
+
+- `Texture` copies high-frequency periodic effects and short impacts.
+- `Auto`, the default, also extracts texture from the open-loop game force
+  (`Ffb/TextureExtractor.cs`: 10 Hz second-order high-pass, then an envelope
+  follower). AC EVO carries all road texture in one constant force.
+
+`InvertForce: true` is right for AC EVO. XInput can only rumble.
 Periodic and condition effects are still collapsed into that one torque on the
 host; uploading them natively is future work.
 

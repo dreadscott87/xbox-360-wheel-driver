@@ -47,7 +47,7 @@ public sealed class BridgeRunner : IDisposable
         _feeder = feeder;
 
         _buttons = new ButtonDebouncer(config.Input.ButtonDebounceMs);
-        _rumbleTexture = config.Ffb.RumbleMode == RumbleMode.Texture;
+        _rumbleTexture = config.Ffb.RumbleMode != RumbleMode.Off;
         _engine = new FfbEngine(config.Ffb, config.Verbose ? Log : null);
         _ffbBridge = new VJoyFfbBridge(_engine, feeder.DeviceId, _clock);
 
@@ -293,6 +293,7 @@ public sealed class BridgeRunner : IDisposable
                             (_rumbleTexture ? $"rmb {raw.LastRumble.Small,3}/{raw.LastRumble.Big,3} " : "")
                           : "") +
                       $"fx {status.ActiveEffects}/{status.AllocatedEffects} " +
+                      $"upd {_engine.ParameterReportsPerSecond,3:0}/s " +
                       $"pkts {_engine.PacketCount}   ");
     }
 

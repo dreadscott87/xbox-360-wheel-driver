@@ -25,6 +25,7 @@
     <Compile Include="../../src/X360WheelBridge/AppConfig.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/FfbEffectState.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/FfbEngine.cs" />
+    <Compile Include="../../src/X360WheelBridge/Ffb/TextureExtractor.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/ForceMapper.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/AxisShaping.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/WheelProtocol.cs" />
