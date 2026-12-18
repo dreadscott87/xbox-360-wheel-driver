@@ -1,8 +1,24 @@
-# Xbox 360 Wireless Racing Wheel — Windows 11 bridge
+# WheelBridge X360
 
-A user-mode driver that makes the Microsoft Xbox 360 Wireless Racing Wheel
-(WRW01 / WRW02) work properly on current Windows, through the Xbox 360 Wireless
-Gaming Receiver.
+**For the Xbox 360 Wireless Racing Wheel, on Windows.** A user-mode bridge
+that makes the Microsoft Xbox 360 Wireless Racing Wheel (WRW01 / WRW02) work
+properly on current Windows, real force feedback included, through the Xbox
+360 Wireless Gaming Receiver.
+
+> **Credit where it is due.** The wheel's force feedback protocol was worked
+> out by **[X360TrueWireless](https://github.com/NewAbbreviations950/X360TrueWireless)**,
+> which mapped it on real hardware, and by
+> **[nixxou/x360wheel-ffb](https://github.com/nixxou/x360wheel-ffb)**, the first
+> Windows bridge to drive it over WinUSB. Without their work this wheel would
+> still only rumble on a PC. WheelBridge X360 is an independent implementation
+> from their documented findings (no code copied). See
+> [the protocol notes](docs/PROTOCOL.md#40-the-effect-upload-protocol).
+
+If WheelBridge X360 brought your wheel back to life, you can
+[buy me a coffee on Ko-fi](https://ko-fi.com/dreadlabs).
+
+*Not affiliated with or endorsed by Microsoft. Xbox and Xbox 360 are
+trademarks of Microsoft.*
 
 Windows already sees the wheel as an XInput gamepad. That is not much use for a
 racing wheel: the steering arrives as a thumbstick, the pedals arrive as
@@ -125,13 +141,13 @@ cd src\X360WheelBridge
 dotnet publish -c Release
 ```
 
-The executable lands in `src\X360WheelBridge\bin\Release\net8.0-windows\win-x64\publish\x360wheel.exe`.
+The executable lands in `src\X360WheelBridge\bin\Release\net8.0-windows\win-x64\publish\WheelBridge.exe`.
 
 ### 4. Check
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\wheel-setup.ps1
-x360wheel info
+WheelBridge info
 ```
 
 `info` reports every XInput slot, the receiver and its driver binding, and the
@@ -142,9 +158,9 @@ vJoy device with a list of anything misconfigured.
 With the AC adapter connected and space for the rim to turn:
 
 ```powershell
-x360wheel torque 32 3000      # push right for 3 s
-x360wheel torque -32 3000     # push left
-x360wheel ffbdemo             # slow sine torque through the full mapped path
+WheelBridge torque 32 3000      # push right for 3 s
+WheelBridge torque -32 3000     # push left
+WheelBridge ffbdemo             # slow sine torque through the full mapped path
 ```
 
 `torque` drives the wheel's constant-force effect at a fixed magnitude (−127 to
@@ -155,7 +171,7 @@ vJoy. Both restore the wheel's autocentre when they finish.
 ### 6. Run
 
 ```powershell
-x360wheel run
+WheelBridge run
 ```
 
 Then point the game at the vJoy device and calibrate it there as you would any
@@ -165,18 +181,18 @@ other wheel.
 
 | Command | What it does |
 | --- | --- |
-| `x360wheel run` | Bridge the wheel to the vJoy device. This is the default. |
-| `x360wheel info` | Check XInput, the receiver and vJoy; report what is wrong. |
-| `x360wheel exports` | Dump XInput's export table, including ordinal-only exports. |
-| `x360wheel init` | Write a config file full of defaults. |
-| `x360wheel monitor` | Show live input: steering, pedals, buttons. |
-| `x360wheel torque <mm> [ms]` | Raw: hold a constant force of `mm` (−127…127, + = right) for `ms` (2000). |
-| `x360wheel ffbdemo` | Raw: sine torque through the full force mapping. `--force N` (32), `--seconds S` (20), `--period P` (4). |
-| `x360wheel ffbtest` | Raw: the scripted effect-protocol test, +N, −N, 0, with a steering trace. |
-| `x360wheel send <hex>...` | Raw: send single packets and print the replies. Refuses the never-send list. |
-| `x360wheel discover` | Search the rumble channel for a command that moves the wheel. |
-| `x360wheel characterize` | Sweep one force channel to learn what its values mean. |
-| `x360wheel force <l> <r> [ms]` | Drive the rumble channels directly. |
+| `WheelBridge run` | Bridge the wheel to the vJoy device. This is the default. |
+| `WheelBridge info` | Check XInput, the receiver and vJoy; report what is wrong. |
+| `WheelBridge exports` | Dump XInput's export table, including ordinal-only exports. |
+| `WheelBridge init` | Write a config file full of defaults. |
+| `WheelBridge monitor` | Show live input: steering, pedals, buttons. |
+| `WheelBridge torque <mm> [ms]` | Raw: hold a constant force of `mm` (−127…127, + = right) for `ms` (2000). |
+| `WheelBridge ffbdemo` | Raw: sine torque through the full force mapping. `--force N` (32), `--seconds S` (20), `--period P` (4). |
+| `WheelBridge ffbtest` | Raw: the scripted effect-protocol test, +N, −N, 0, with a steering trace. |
+| `WheelBridge send <hex>...` | Raw: send single packets and print the replies. Refuses the never-send list. |
+| `WheelBridge discover` | Search the rumble channel for a command that moves the wheel. |
+| `WheelBridge characterize` | Sweep one force channel to learn what its values mean. |
+| `WheelBridge force <l> <r> [ms]` | Drive the rumble channels directly. |
 
 Options: `--config <path>`, `--backend <XInput\|Raw\|Auto>`, `--verbose`,
 `--deep`, `--interactive`, `--right`.
@@ -186,8 +202,14 @@ quickest way to see whether a game is talking to the device at all.
 
 ## Configuration
 
-`x360wheel init` writes `x360wheel.config.json` next to the executable. The
-settings that matter most:
+The config lives in **`%APPDATA%\WheelBridge\config.json`**, so rebuilding or
+replacing the exe does not touch your settings. `WheelBridge init` writes a
+file full of defaults there. For a portable install, put `config.json` next to
+`WheelBridge.exe` instead; it is used when there is no AppData config. A
+`x360wheel.config.json` left next to the exe by an older build is still read.
+`--config <path>` overrides both. `info` and `run` print which file is in use.
+
+The settings that matter most:
 
 | Setting | Default | Notes |
 | --- | --- | --- |
@@ -206,7 +228,22 @@ settings that matter most:
 | `Ffb.KeepWheelAutocentre` | `false` | Leave the wheel's built-in centring on while the bridge drives forces. Off by default, because it fights the game. It is always switched back on at exit. |
 | `Ffb.UpdateHz` | `100` | How often torque is computed. Effect mode sends an update only when the value changes, at most every 8 ms. |
 | `Ffb.ResendIntervalMs` | `250` | Effect mode also re-sends a non-zero magnitude this often even when unchanged. |
+| `Ffb.RumbleMode` | `Texture` | Effect mode: also drive the rumble motors with texture (see below). `Off` keeps them silent. |
+| `Ffb.RumbleGain` | `1.0` | Rumble strength, 0–4. |
+| `Ffb.RumbleMinFrequencyHz` | `15` | Periodic effects at or above this frequency count as texture. |
+| `Ffb.RumbleHighFrequencyHz` | `40` | Texture at or above this goes to the small motor, below it to the big one. |
+| `Ffb.RumbleImpactMaxMs` | `200` | Constant/ramp effects this short or shorter count as impacts (big motor). 0 = off. |
+| `Ffb.RumbleFloorPercent` | `40` | Any rumble is lifted to at least this level: 25% alone is not felt on the wheel, 50% is. |
+| `Input.ButtonDebounceMs` | `20` | Presses pass at once; a release counts only after the contact stays open this long, so chattering contacts give one press, not a burst. 0 = off. |
 | `Ffb.RawForcePacket` | rumble packet | The output packet in `RumblePacket` mode. `discover` writes this. |
+
+**Rumble texture.** The wheel also has two rumble motors. In Effect mode the
+steering motor gets the full torque as before, and texture is copied to the
+rumble motors as well. Texture means periodic effects (sine, square, triangle,
+sawtooth) at road-noise and engine frequencies, plus short constant or ramp
+"kicks" from collisions and kerbs. High frequencies go to the small motor and
+lower ones, and impacts, to the big one. The status line's `rmb s/b` shows the
+two bytes sent.
 
 `Ffb.OutputMode` applies only to rumble output (XInput, or raw `RumblePacket`
 mode). Effect mode always sends a signed torque. For rumble output:
@@ -247,7 +284,7 @@ In-box WinUSB only exposes something to open when the device's
 GUID; the hub's generic USB device interface cannot be used with WinUSB. Zadig
 writes a random GUID there and the script writes the project's one. Raw mode
 looks for the project GUID and for whatever GUIDs that value lists, so either
-route works. `x360wheel info` shows the receiver's driver, interface GUIDs and
+route works. `WheelBridge info` shows the receiver's driver, interface GUIDs and
 the WinUSB path it found.
 
 To switch back, run the same script without `-Driver` (it also removes the
@@ -317,13 +354,13 @@ dotnet run --project tests\X360WheelBridge.Tests
 ## Troubleshooting
 
 **No force feedback in game.** Check "Enable Effects" is ticked for the vJoy
-device in vJoyConf, then run `x360wheel run --verbose` and see whether packets
+device in vJoyConf, then run `WheelBridge run --verbose` and see whether packets
 arrive when the game is running. No packets means the game is not talking to
 the vJoy device; packets but no movement means the output side is the problem.
 
 **The wheel does not push back at all.** Check the AC adapter, then check the
 `run` header. The force line must say "wheel force feedback motor"; XInput can
-only rumble. Then try `x360wheel torque 32 3000`.
+only rumble. Then try `WheelBridge torque 32 3000`.
 
 **Small forces do nothing.** Raise `Ffb.MinForcePercent` to 10–20. The motor
 needs a minimum drive to move at all.
@@ -332,7 +369,7 @@ needs a minimum drive to move at all.
 game's own invert-force-feedback option.
 
 **Games see two wheels.** Install HidHide, hide the physical device, and
-allow-list `x360wheel.exe`.
+allow-list `WheelBridge.exe`.
 
 **`vJoy device 1 is owned by another application`.** Another feeder is running.
 Close it, or point `VJoyDeviceId` at a different device.
@@ -342,6 +379,9 @@ Close it, or point `VJoyDeviceId` at a different device.
 
 ## Sources
 
+- **[X360TrueWireless](https://github.com/NewAbbreviations950/X360TrueWireless)** — mapped the wheel's effect-upload force feedback protocol on hardware. The basis of WheelBridge X360's force feedback.
+- **[nixxou/x360wheel-ffb](https://github.com/nixxou/x360wheel-ffb)** — the first Windows WinUSB bridge driving the wheel's force feedback motor; confirmed the protocol independently.
+- Microsoft patent US 8,117,364 — effect blocks, the toggle bit, device control and gain
 - [Linux xpad driver](https://github.com/torvalds/linux/blob/master/drivers/input/joystick/xpad.c) — wireless packet layout and output packets
 - [Understanding the Xbox 360 wired controller's USB data](https://www.partsnotincluded.com/understanding-the-xbox-360-wired-controllers-usb-data/) — output packet conventions
 - [XINPUT and controller subtypes](https://learn.microsoft.com/en-us/windows/win32/xinput/xinput-and-controller-subtypes) — the wheel subtype's axis mapping
@@ -350,3 +390,8 @@ Close it, or point `VJoyDeviceId` at a different device.
 - [Xbox 360 Wireless Racing Wheel](https://en.wikipedia.org/wiki/Xbox_360_Wireless_Racing_Wheel) — hardware, 270° range, AC adapter requirement
 - [vJoy](https://github.com/BrunnerInnovation/vJoy) — virtual device and its FFB interface
 - [Xenia](https://github.com/xenia-project/xenia) — establishes that the console's only controller output call carried two 16-bit magnitudes
+
+## Support
+
+WheelBridge X360 is free. If it saved your wheel from a drawer, you can support
+it on [Ko-fi](https://ko-fi.com/dreadlabs).

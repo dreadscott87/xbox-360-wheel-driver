@@ -302,5 +302,136 @@ Console.WriteLine("Never-send list");
 }
 
 Console.WriteLine();
+Console.WriteLine("vJoy 2.2 value decoding");
+{
+    Check("S16: 64036 is -1500 (seen from Assetto Corsa EVO)", FfbEngine.S16(64036) == -1500, FfbEngine.S16(64036).ToString());
+    Check("S16: 65535 is -1", FfbEngine.S16(65535) == -1, "");
+    Check("S16: 32768 is -32768", FfbEngine.S16(32768) == -32768, "");
+    Check("S16: 10000 passes through", FfbEngine.S16(10000) == 10000, "");
+    Check("S16: 32767 passes through", FfbEngine.S16(32767) == 32767, "");
+    Check("S16: 0 passes through", FfbEngine.S16(0) == 0, "");
+    Check("S16: an already negative -10000 passes through", FfbEngine.S16(-10000) == -10000, "");
+    Check("S16: out-of-16-bit values are left alone", FfbEngine.S16(70000) == 70000, "");
+
+    Check("polar 0 is north (0x00)", FfbEngine.PolarDirection(0) == 0x00, "");
+    Check("polar 0x2000 is east (0x40)", FfbEngine.PolarDirection(0x2000) == 0x40, FfbEngine.PolarDirection(0x2000).ToString("X2"));
+    Check("polar 8191 (AC EVO) is east (0x40)", FfbEngine.PolarDirection(8191) == 0x40, FfbEngine.PolarDirection(8191).ToString("X2"));
+    Check("polar 0x4000 is south (0x80)", FfbEngine.PolarDirection(0x4000) == 0x80, "");
+    Check("polar 0x6000 is west (0xC0)", FfbEngine.PolarDirection(0x6000) == 0xC0, "");
+    Check("polar 0x7FFF wraps to north", FfbEngine.PolarDirection(0x7FFF) == 0x00, FfbEngine.PolarDirection(0x7FFF).ToString("X2"));
+
+    var e = new FfbEffectState { Polar = true, Direction = FfbEngine.PolarDirection(8191) };
+    Near("AC EVO's polar 8191 pushes +1 (right)", e.DirectionX(), 1.0, 0.01);
+    e.Direction = FfbEngine.PolarDirection(0x6000);
+    Near("polar 0x6000 pushes -1 (left)", e.DirectionX(), -1.0, 0.01);
+
+    Check("cartesian +1 is +127", FfbEngine.CartesianSign(1) == 127, "");
+    Check("cartesian 0x7FFF is +127", FfbEngine.CartesianSign(0x7FFF) == 127, "");
+    Check("cartesian 0xFFFF (-1) is -127", FfbEngine.CartesianSign(0xFFFF) == -127, "");
+    Check("cartesian 0x8000 is -127", FfbEngine.CartesianSign(0x8000) == -127, "");
+    Check("cartesian 0 is 0", FfbEngine.CartesianSign(0) == 0, "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Rumble texture");
+{
+    var cfg = new FfbConfig();   // Texture, 15 Hz min, 40 Hz split, 200 ms impacts
+    var sine = new FfbEffectState { Type = FfbEffectType.Sine, PeriodicMagnitude = 0.6, PeriodicPeriodMs = 10 };
+    Check("100 Hz sine goes to the small motor", FfbEngine.RumbleRoute(sine, cfg) == RumbleMotor.Small, "");
+    sine.PeriodicPeriodMs = 50;
+    Check("20 Hz sine goes to the big motor", FfbEngine.RumbleRoute(sine, cfg) == RumbleMotor.Big, "");
+    sine.PeriodicPeriodMs = 200;
+    Check("5 Hz sine stays on the steering motor only", FfbEngine.RumbleRoute(sine, cfg) == RumbleMotor.None, "");
+    sine.PeriodicPeriodMs = 10;
+    Near("rumble level is the amplitude, even at a zero crossing", FfbEngine.RumbleLevel(sine, 0), 0.6);
+
+    var kick = new FfbEffectState { Type = FfbEffectType.Constant, ConstantMagnitude = -0.8, DurationMs = 100 };
+    Check("a 100 ms constant is an impact (big motor)", FfbEngine.RumbleRoute(kick, cfg) == RumbleMotor.Big, "");
+    Near("impact level is the magnitude", FfbEngine.RumbleLevel(kick, 0), 0.8);
+    kick.DurationMs = -1;
+    Check("an infinite constant is not an impact", FfbEngine.RumbleRoute(kick, cfg) == RumbleMotor.None, "");
+    kick.DurationMs = 1000;
+    Check("a 1 s constant is not an impact", FfbEngine.RumbleRoute(kick, cfg) == RumbleMotor.None, "");
+
+    var spring = new FfbEffectState { Type = FfbEffectType.Spring, DurationMs = 50 };
+    Check("conditions never rumble", FfbEngine.RumbleRoute(spring, cfg) == RumbleMotor.None, "");
+
+    var off = new FfbConfig { RumbleMode = RumbleMode.Off };
+    Check("RumbleMode Off routes nothing", FfbEngine.RumbleRoute(sine, off) == RumbleMotor.None, "");
+
+    Check("no rumble is byte 0", FfbEngine.RumbleByte(0, 40) == 0, "");
+    Check("full rumble is byte 255", FfbEngine.RumbleByte(1, 40) == 255, "");
+    Check("faint rumble is lifted to the floor", FfbEngine.RumbleByte(0.05, 40) >= 102,
+        FfbEngine.RumbleByte(0.05, 40).ToString());
+    Check("floor 0 leaves levels as they are", FfbEngine.RumbleByte(0.2, 0) == 51, FfbEngine.RumbleByte(0.2, 0).ToString());
+
+    var rumble = WheelProtocol.Rumble(0x11, 0x22);
+    Check("rumble packet: byte 5 small, byte 6 big, report type 00",
+        rumble[4] == 0x00 && rumble[5] == 0x11 && rumble[6] == 0x22 && WheelProtocol.WhyDangerous(rumble) is null, "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Button debounce");
+{
+    const ushort X = 0x4000, A = 0x1000;
+    var d = new ButtonDebouncer(20);
+    Check("first state passes through", d.Update(0, 0) == 0, "");
+    Check("a press is passed through at once", d.Update(X, 100) == X, "");
+    Check("a bounce open is ignored", d.Update(0, 105) == X, "");
+    Check("other buttons are not held up", d.Update((ushort)(X | A), 107) == (X | A), "");
+    d.Update(A, 110);
+    Check("a release waits until the contact has been open 20 ms", d.Update(A, 125) == (X | A), "");
+    Check("then it is released", d.Update(A, 130) == A, "");
+    Check("a new press right after is immediate", d.Update((ushort)(X | A), 131) == (X | A), "");
+
+    // The X contact on the test unit: 9 transitions in under a second.
+    var chatter = new ButtonDebouncer(20);
+    chatter.Update(0, 0);
+    int presses = 0;
+    ushort last = 0;
+    double t = 1000;
+    // Up to 16 ms open between closes, sampled at 250 Hz (every 4 ms).
+    var pattern = new (ushort Raw, int Ms)[] { (X, 8), (0, 4), (X, 12), (0, 16), (X, 4), (0, 8), (X, 8), (0, 12), (X, 80) };
+    foreach (var (raw, ms) in pattern)
+    {
+        for (int elapsed = 0; elapsed < ms; elapsed += 4, t += 4)
+        {
+            ushort o = chatter.Update(raw, t);
+            if ((o & X) != 0 && (last & X) == 0) presses++;
+            last = o;
+        }
+    }
+    Check("a 9-transition bounce is one press", presses == 1, $"{presses} presses");
+    Check("and the button ends up held", (last & X) != 0, "");
+    for (int i = 0; i < 6; i++, t += 4)
+        last = chatter.Update(0, t);
+    Check("letting go releases it within ~20 ms", (last & X) == 0, "");
+
+    var none = new ButtonDebouncer(0);
+    none.Update(0, 0);
+    Check("0 ms disables debouncing", none.Update(X, 1) == X && none.Update(0, 2) == 0, "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Config location");
+{
+    string app = Path.Combine("appdata", "WheelBridge", "config.json");
+    string exe = "exedir";
+    Check("--config wins", AppConfig.ResolvePath("custom.json", app, exe, _ => true) == "custom.json", "");
+    Check("AppData config is used when present",
+        AppConfig.ResolvePath(null, app, exe, p => p == app || p.StartsWith(exe)) == app, "");
+    string portable = Path.Combine(exe, "config.json");
+    Check("portable config.json next to the exe is the fallback",
+        AppConfig.ResolvePath(null, app, exe, p => p == portable) == portable, "");
+    string legacy = Path.Combine(exe, "x360wheel.config.json");
+    Check("an older build's x360wheel.config.json is still read",
+        AppConfig.ResolvePath(null, app, exe, p => p == legacy) == legacy, "");
+    Check("nothing anywhere means the AppData path (defaults)",
+        AppConfig.ResolvePath(null, app, exe, _ => false) == app, "");
+    Check("FilePath is not written into the JSON",
+        !System.Text.Json.JsonSerializer.Serialize(new AppConfig { FilePath = "x" }).Contains("FilePath"), "");
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

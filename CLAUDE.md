@@ -1,4 +1,10 @@
-# Xbox 360 Wireless Racing Wheel bridge
+# WheelBridge X360
+
+Product name: **WheelBridge X360** (no "Xbox" in the product name; describe it
+as "for the Xbox 360 Wireless Racing Wheel"). The exe is `WheelBridge.exe`;
+namespaces and folders keep the old `X360WheelBridge` name. The protocol
+credit goes to X360TrueWireless and nixxou/x360wheel-ffb; keep them credited
+prominently in the README.
 
 A user-mode driver making the Microsoft Xbox 360 Wireless Racing Wheel
 (WRW01/WRW02) work on current Windows through the Xbox 360 Wireless Gaming
@@ -7,12 +13,16 @@ feedback via vJoy, and maps the game's force back onto the wheel.
 
 ## State
 
-The bridge, the vJoy device and the FFB engine are written and their maths is
-tested. On the hardware (Windows PC "cortana", receiver bound to WinUSB): input
-works in raw mode, and `ffbtest` drove the rim under motor power both ways.
-`run`'s force path on the Raw backend (effect mode) is written but has not yet
-run end to end with a game. vJoy is not installed there yet; `torque` and
-`ffbdemo` exercise the force path without it. Follow `docs/TESTING.md`.
+Works end to end on the hardware (Windows PC "cortana", receiver on WinUSB,
+vJoy 2.2): `run` with Assetto Corsa EVO drives the steering motor from the
+game's constant force and damper. vJoy 2.2 quirks are handled in `FfbEngine`
+(the FFB_EFF_REPORT layout, 16-bit direction, `S16()` sign extension). Buttons
+map correctly; Y is faulty on that unit and X bounces, hence
+`Input.ButtonDebounceMs`. Still being verified: the force sign in games
+(`InvertForce` false so far) and rumble texture. Follow `docs/TESTING.md`.
+
+Config: `%APPDATA%\WheelBridge\config.json`, falling back to `config.json`
+next to the exe for portable use (`AppConfig.ResolvePath`).
 
 ## The force feedback question (answered)
 
@@ -30,7 +40,10 @@ Verified on hardware: `ffbtest` with +32 drove the rim to full right, −32 to f
 left, and 0 held it still.
 
 `run` on the Raw backend keeps one constant effect alive (`EffectForceOutput`)
-and streams the engine's signed torque into it. XInput can only rumble.
+and streams the engine's signed torque into it. With `Ffb.RumbleMode =
+Texture`, high-frequency periodic effects and short impacts are also copied
+to the rumble motors (`FfbEngine.Rumble`, `RawBackend.SetRumble`). The torque
+is unaffected. XInput can only rumble.
 Periodic and condition effects are still collapsed into that one torque on the
 host; uploading them natively is future work.
 
@@ -47,6 +60,7 @@ every result is a zero.
 | `src/X360WheelBridge/Wheel/RawBackend.cs` | WinUSB transport. Can send arbitrary packets (danger list enforced). |
 | `src/X360WheelBridge/Wheel/WheelProtocol.cs` | Effect-protocol packet builders, IN-packet decoder, never-send list. |
 | `src/X360WheelBridge/Wheel/EffectForceOutput.cs` | Keeps one constant effect alive and streams torque into it. Raw `run`'s force path. |
+| `src/X360WheelBridge/Wheel/ButtonDebouncer.cs` | Per-button debounce: press at once, release once open for `Input.ButtonDebounceMs`. |
 | `src/X360WheelBridge/Diagnostics/FfbCommands.cs` | `send`, `ffbtest`, `torque`, `ffbdemo`. |
 | `src/X360WheelBridge/Diagnostics/MotorDiscovery.cs` | Closed-loop search for a command that drives the motor. |
 | `tests/X360WheelBridge.Tests/` | Maths tests. Run anywhere, no Windows needed. |
@@ -61,7 +75,7 @@ every result is a zero.
 ```powershell
 cd src\X360WheelBridge
 dotnet publish -c Release
-# exe lands in bin\Release\net8.0-windows\win-x64\publish\x360wheel.exe
+# exe lands in bin\Release\net8.0-windows\win-x64\publish\WheelBridge.exe
 
 dotnet run --project tests\X360WheelBridge.Tests   # from the repo root
 ```

@@ -70,8 +70,16 @@ public static class WheelProtocol
     public static byte[] Stop(byte index) => Ffb(ReportEffectOperation, 0x04, 0x00, index);
     public static byte[] Free(byte index) => Ffb(ReportFree, index);
 
-    /// <summary>All-zero rumble packet; also clears the "identical to previous" state.</summary>
+    /// <summary>All-zero rumble packet.</summary>
     public static byte[] RumbleOff() => Ffb(0x00);
+
+    /// <summary>
+    /// Rumble: 00 01 0F C0 00 SS BB. On the wheel byte 5 drives the small,
+    /// high-pitched motor and byte 6 the big, deep one (the reverse of a
+    /// gamepad). Report type 00 is not an effect block: it is not ACKed and
+    /// takes no part in the toggle bit.
+    /// </summary>
+    public static byte[] Rumble(byte small, byte big) => Ffb(0x00, small, big);
 
     // -----------------------------------------------------------------------
 

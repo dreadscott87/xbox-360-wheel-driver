@@ -10,10 +10,11 @@ public static class Commands
     public static int Info(AppConfig config, string configPath)
     {
         Console.WriteLine();
-        Console.WriteLine("Xbox 360 Wireless Racing Wheel bridge - system check");
-        Console.WriteLine("===================================================");
+        Console.WriteLine("WheelBridge X360 - system check");
+        Console.WriteLine("===============================");
         Console.WriteLine();
         Console.WriteLine($"Config file: {configPath}{(File.Exists(configPath) ? "" : "  (not present, using defaults)")}");
+        Console.WriteLine($"             looked in --config, then {AppConfig.DefaultPath}, then config.json next to the exe (portable)");
         Console.WriteLine($"Backend setting: {config.Backend}");
         Console.WriteLine();
 

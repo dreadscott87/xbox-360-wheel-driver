@@ -207,8 +207,8 @@ if ($Raw) {
 Write-Heading 'Next'
 
 Write-Host '  Run the bridge''s own check, which goes further than this script:'
-Write-Host '    x360wheel info' -ForegroundColor White
+Write-Host '    WheelBridge info' -ForegroundColor White
 Write-Host ''
 Write-Host '  Then, with the AC adapter plugged in and your hands off the wheel:'
-Write-Host '    x360wheel discover' -ForegroundColor White
+Write-Host '    WheelBridge discover' -ForegroundColor White
 Write-Host ''

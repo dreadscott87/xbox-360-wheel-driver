@@ -38,6 +38,19 @@ public enum RawForceMode
     RumblePacket,
 }
 
+/// <summary>Whether texture effects also drive the wheel's two rumble motors.</summary>
+public enum RumbleMode
+{
+    /// <summary>Rumble motors stay silent; everything goes to the steering motor.</summary>
+    Off,
+
+    /// <summary>
+    /// Raw + Effect mode: high-frequency periodic effects and short impacts
+    /// also drive the rumble motors. The steering torque is unchanged.
+    /// </summary>
+    Texture,
+}
+
 public enum WheelBackendKind
 {
     /// <summary>
@@ -144,7 +157,7 @@ public sealed class FfbConfig
     /// {L} and {R} are replaced with the two 8-bit force channels.
     ///
     /// The default is the standard Xbox 360 wireless rumble packet. If
-    /// "x360wheel discover" finds a command that produces real steering torque
+    /// "WheelBridge discover" finds a command that produces real steering torque
     /// on your wheel, it writes that template here.
     /// </summary>
     public string RawForcePacket { get; set; } = "00 01 0F C0 00 {L} {R} 00 00 00 00 00";
@@ -171,6 +184,52 @@ public sealed class FfbConfig
     /// the bridge stops.
     /// </summary>
     public bool KeepWheelAutocentre { get; set; } = false;
+
+    /// <summary>
+    /// Raw + Effect: route texture to the rumble motors as well (road noise,
+    /// kerbs, engine vibration, impacts). The steering torque is not changed.
+    /// </summary>
+    public RumbleMode RumbleMode { get; set; } = RumbleMode.Texture;
+
+    /// <summary>Scales the rumble level, 0 (none) to 4.</summary>
+    public double RumbleGain { get; set; } = 1.0;
+
+    /// <summary>
+    /// Periodic effects (sine, square, triangle, sawtooth) at or above this
+    /// frequency count as texture and also drive the rumble motors.
+    /// </summary>
+    public double RumbleMinFrequencyHz { get; set; } = 15.0;
+
+    /// <summary>
+    /// Texture at or above this frequency goes to the small, high-pitched
+    /// motor; below it, to the big, deep one.
+    /// </summary>
+    public double RumbleHighFrequencyHz { get; set; } = 40.0;
+
+    /// <summary>
+    /// Constant and ramp effects with a finite duration up to this long count
+    /// as impacts (collisions, kerb strikes, gear shifts) and also kick the
+    /// big rumble motor. 0 disables impact rumble.
+    /// </summary>
+    public int RumbleImpactMaxMs { get; set; } = 200;
+
+    /// <summary>
+    /// Lowest rumble level actually sent, as a percentage, once there is any
+    /// rumble at all. On the wheel 25% on its own is not felt and 50% is, so
+    /// weak texture is lifted to this level instead of being lost.
+    /// </summary>
+    public double RumbleFloorPercent { get; set; } = 40.0;
+}
+
+/// <summary>Input handling that is not specific to one axis.</summary>
+public sealed class InputConfig
+{
+    /// <summary>
+    /// A press is passed through at once; a release only once the contact
+    /// has stayed open this long, so a chattering contact gives one press,
+    /// not a burst. Releases are reported this much later. 0 disables it.
+    /// </summary>
+    public int ButtonDebounceMs { get; set; } = 20;
 }
 
 public sealed class AppConfig
@@ -210,6 +269,7 @@ public sealed class AppConfig
     public PedalConfig Throttle { get; set; } = new();
     public PedalConfig Brake { get; set; } = new();
     public FfbConfig Ffb { get; set; } = new();
+    public InputConfig Input { get; set; } = new();
 
     /// <summary>Print a live status line while running.</summary>
     public bool ShowStatusLine { get; set; } = true;
@@ -227,21 +287,66 @@ public sealed class AppConfig
         Converters = { new JsonStringEnumConverter() },
     };
 
-    public static string DefaultPath =>
-        Path.Combine(AppContext.BaseDirectory, "x360wheel.config.json");
+    /// <summary>Folder under %APPDATA% that holds the config.</summary>
+    public const string AppDataFolder = "WheelBridge";
+
+    /// <summary>Config file name, both in %APPDATA%\WheelBridge and next to the exe.</summary>
+    public const string FileName = "config.json";
+
+    /// <summary>Names older builds wrote next to the exe; still read for portable use.</summary>
+    public static readonly string[] LegacyPortableNames = { "WheelBridge.config.json", "x360wheel.config.json" };
+
+    /// <summary>
+    /// The normal home of the config: %APPDATA%\WheelBridge\config.json. It
+    /// survives rebuilding or replacing the exe. `init` writes here.
+    /// </summary>
+    public static string DefaultPath => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppDataFolder, FileName);
+
+    /// <summary>The file this config was loaded from or should be saved to.</summary>
+    [JsonIgnore]
+    public string FilePath { get; set; } = "";
+
+    /// <summary>
+    /// Where the config lives: an explicit --config path; else the AppData
+    /// file if it exists; else a portable config next to the exe
+    /// (config.json, or an older build's name); else the AppData path, which
+    /// does not exist yet and means "defaults".
+    /// </summary>
+    public static string ResolvePath(string? explicitPath, string appDataPath, string exeDirectory, Func<string, bool> exists)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitPath))
+            return explicitPath;
+        if (exists(appDataPath))
+            return appDataPath;
+        foreach (string name in LegacyPortableNames.Prepend(FileName))
+        {
+            string portable = System.IO.Path.Combine(exeDirectory, name);
+            if (exists(portable))
+                return portable;
+        }
+        return appDataPath;
+    }
 
     public static AppConfig Load(string? path, out string resolvedPath)
     {
-        resolvedPath = path ?? DefaultPath;
-        if (!File.Exists(resolvedPath))
-            return new AppConfig();
-
-        var json = File.ReadAllText(resolvedPath);
-        return JsonSerializer.Deserialize<AppConfig>(json, Options) ?? new AppConfig();
+        resolvedPath = ResolvePath(path, DefaultPath, AppContext.BaseDirectory, File.Exists);
+        var config = File.Exists(resolvedPath)
+            ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(resolvedPath), Options) ?? new AppConfig()
+            : new AppConfig();
+        config.FilePath = resolvedPath;
+        return config;
     }
 
+    /// <summary>Writes the config, creating its folder if needed.</summary>
     public void Save(string path)
-        => File.WriteAllText(path, JsonSerializer.Serialize(this, Options));
+    {
+        string? folder = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(folder))
+            Directory.CreateDirectory(folder);
+        File.WriteAllText(path, JsonSerializer.Serialize(this, Options));
+        FilePath = path;
+    }
 
     /// <summary>Clamps every value into a range the rest of the code can trust.</summary>
     public void Validate()
@@ -273,6 +378,13 @@ public sealed class AppConfig
         Ffb.IdleSpringGain = Math.Clamp(Ffb.IdleSpringGain, 0.0, 1.0);
         Ffb.OutputSmoothing = Math.Clamp(Ffb.OutputSmoothing, 0.0, 0.95);
         Ffb.WheelDeviceGain = Math.Clamp(Ffb.WheelDeviceGain, 0x40, 0x7F);
+        Ffb.RumbleGain = Math.Clamp(Ffb.RumbleGain, 0.0, 4.0);
+        Ffb.RumbleMinFrequencyHz = Math.Clamp(Ffb.RumbleMinFrequencyHz, 1.0, 500.0);
+        Ffb.RumbleHighFrequencyHz = Math.Clamp(Ffb.RumbleHighFrequencyHz, 1.0, 1000.0);
+        Ffb.RumbleImpactMaxMs = Math.Clamp(Ffb.RumbleImpactMaxMs, 0, 2000);
+        Ffb.RumbleFloorPercent = Math.Clamp(Ffb.RumbleFloorPercent, 0.0, 100.0);
+        Input ??= new InputConfig();
+        Input.ButtonDebounceMs = Math.Clamp(Input.ButtonDebounceMs, 0, 250);
 
         static void Clamp(object o)
         {

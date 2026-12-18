@@ -9,13 +9,14 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <AssemblyName>x360wheel</AssemblyName>
+    <AssemblyName>WheelBridge</AssemblyName>
     <RootNamespace>X360WheelBridge</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SelfContained>false</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <Version>1.0.0</Version>
-    <Product>Xbox 360 Wireless Racing Wheel Bridge</Product>
+    <Product>WheelBridge X360</Product>
+    <Description>WheelBridge X360 - a DirectInput force feedback bridge for the Xbox 360 Wireless Racing Wheel</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 

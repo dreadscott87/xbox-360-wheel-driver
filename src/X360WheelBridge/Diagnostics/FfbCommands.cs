@@ -11,14 +11,14 @@ namespace X360WheelBridge.Diagnostics;
 /// </summary>
 public static class FfbCommands
 {
-    /// <summary>x360wheel send &lt;hex&gt; [&lt;hex&gt; ...] [--gap ms] [--unsafe]</summary>
+    /// <summary>WheelBridge send &lt;hex&gt; [&lt;hex&gt; ...] [--gap ms] [--unsafe]</summary>
     public static int Send(RawBackend raw, IReadOnlyList<string> hexPackets, int gapMs, bool allowUnsafe,
         CancellationToken token)
     {
         if (hexPackets.Count == 0)
         {
-            Console.Error.WriteLine("Usage: x360wheel send <hex> [<hex> ...] [--gap ms] [--unsafe]");
-            Console.Error.WriteLine("  e.g. x360wheel send 00000B7F 00000B10   (gain full, autocentre off)");
+            Console.Error.WriteLine("Usage: WheelBridge send <hex> [<hex> ...] [--gap ms] [--unsafe]");
+            Console.Error.WriteLine("  e.g. WheelBridge send 00000B7F 00000B10   (gain full, autocentre off)");
             return 1;
         }
 
@@ -67,7 +67,7 @@ public static class FfbCommands
         return 0;
     }
 
-    /// <summary>x360wheel ffbtest [--force N] [--ms M]</summary>
+    /// <summary>WheelBridge ffbtest [--force N] [--ms M]</summary>
     public static int FfbTest(RawBackend raw, int force, int phaseMs, CancellationToken token)
     {
         force = Math.Clamp(force, 1, 127);
@@ -161,7 +161,7 @@ public static class FfbCommands
     }
 
     /// <summary>
-    /// x360wheel torque &lt;MM&gt; [ms]: holds one magnitude (-127..127, + = right)
+    /// WheelBridge torque &lt;MM&gt; [ms]: holds one magnitude (-127..127, + = right)
     /// through the same effect output `run` uses, keepalive included.
     /// </summary>
     public static int Torque(RawBackend raw, int magnitude, int ms, CancellationToken token)
@@ -203,7 +203,7 @@ public static class FfbCommands
     }
 
     /// <summary>
-    /// x360wheel ffbdemo: a slow sine torque through the full run-time path
+    /// WheelBridge ffbdemo: a slow sine torque through the full run-time path
     /// (Ffb config window and gains, effect output, keepalive) without vJoy.
     /// </summary>
     public static int Demo(RawBackend raw, int amplitude, double periodSeconds, int seconds, CancellationToken token)

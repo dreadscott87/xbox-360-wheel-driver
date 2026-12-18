@@ -48,14 +48,14 @@ driver by hand (Device Manager → Update driver → Browse → Let me pick → 
 ## Step 2 — Does the wheel report?
 
 ```powershell
-.\x360wheel.exe info
+.\WheelBridge.exe info
 ```
 
 Expected: one XInput slot connected. The **subtype** line is the interesting
 part — `Wheel (0x02)` means Windows recognises it as a racing wheel.
 
 ```powershell
-.\x360wheel.exe monitor
+.\WheelBridge.exe monitor
 ```
 
 Turn the wheel, press both pedals, press every button and the D-pad.
@@ -75,9 +75,9 @@ This step alone confirms whether the input side is sound.
 **Plug in the AC adapter.** Nothing below can work without it.
 
 ```powershell
-.\x360wheel.exe force 255 0 3000
-.\x360wheel.exe force 0 255 3000
-.\x360wheel.exe force 255 255 3000
+.\WheelBridge.exe force 255 0 3000
+.\WheelBridge.exe force 0 255 3000
+.\WheelBridge.exe force 255 255 3000
 ```
 
 Hold the wheel lightly for each one.
@@ -109,7 +109,7 @@ which of them the rumble bytes actually reach.
 ## Step 3b — Is there a hidden Windows entry point?
 
 ```powershell
-.\x360wheel.exe exports
+.\WheelBridge.exe exports
 ```
 
 Thirty seconds, no hardware needed. The Xbox 360's output call carried a DWORD
@@ -158,13 +158,13 @@ something live at ordinal 9 or 105–107 — would be a genuine find.
 Centre the wheel. Take your hands off it.
 
 ```powershell
-.\x360wheel.exe discover
+.\WheelBridge.exe discover
 ```
 
 Then, hands on this time, answering after each candidate:
 
 ```powershell
-.\x360wheel.exe discover --interactive
+.\WheelBridge.exe discover --interactive
 ```
 
 **Report:** `discover-results.json`, written next to the executable. It contains
@@ -179,13 +179,13 @@ Install vJoy 2.2.2.0 and configure device 1 in vJoyConf: axes X, Y, Z, at least
 15 buttons, one discrete 4-way POV, and **Enable Effects** ticked.
 
 ```powershell
-.\x360wheel.exe info
+.\WheelBridge.exe info
 ```
 
 Expected: device 1 exists, has the axes, and force feedback is enabled.
 
 ```powershell
-.\x360wheel.exe run
+.\WheelBridge.exe run
 ```
 
 With the receiver on WinUSB, the header should say
@@ -201,7 +201,7 @@ smooth or steppy.
 
 ## Step 6 — Forces from a real game
 
-With `x360wheel run --verbose` running, start a game that has force feedback,
+With `WheelBridge run --verbose` running, start a game that has force feedback,
 bind the vJoy device, and drive.
 
 Use the raw backend (receiver on WinUSB), which is what `Auto` picks when it
@@ -217,6 +217,14 @@ wheel (−127…127, + = right).
 - what the `--verbose` log says the game is creating — constant force, spring,
   damper, periodic
 - what the wheel actually does
+- **rumble texture** (`Ffb.RumbleMode`, `Texture` by default): `rmb s/b` in the
+  status line is the two rumble bytes. Drive over kerbs, rough surfaces, hit
+  something. Report whether the rumble is felt, whether it is too much
+  (`Ffb.RumbleGain`) or too faint (`Ffb.RumbleFloorPercent`), and whether the
+  steering force feels the same as with `"RumbleMode": "Off"`
+- **buttons**: with `Input.ButtonDebounceMs` at 20, tap X (the contact that
+  bounced) in `joy.cpl` and check it gives one press per tap. If it still
+  doubles up, try 40
 
 If packets arrive but the wheel is silent, the game side is correct and
 everything left is the output mapping. If no packets arrive, the game is not
@@ -243,16 +251,16 @@ That is the expected outcome, and the point at which raw mode earns its keep.
    pass. Alternatively use [Zadig](https://zadig.akeo.ie) (Options → List All
    Devices → the receiver → WinUSB → Replace Driver); raw mode also finds the
    GUID Zadig generates.
-2. `.\x360wheel.exe info` — it should now report WinUSB access as available.
+2. `.\WheelBridge.exe info` — it should now report WinUSB access as available.
    If not, it says why: still on xusb22, or on WinUSB but with no interface
    GUID (re-run the script above).
-3. `.\x360wheel.exe monitor --backend Raw` — confirm input still works. If it
+3. `.\WheelBridge.exe monitor --backend Raw` — confirm input still works. If it
    does, the raw protocol decode is correct and the output side can be trusted
    to reach the wheel. The wheel only reports changes, so when you let go the
    line freezes with "(no change Ns)" — that is normal. Any status packets
    that are not input reports are printed once each as "non-input packet";
    `--verbose` prints every packet. Note them in your results.
-4. `.\x360wheel.exe discover --backend Raw` — the unused bytes of the rumble
+4. `.\WheelBridge.exe discover --backend Raw` — the unused bytes of the rumble
    packet get swept here, which XInput cannot reach. It asks you to tap the
    brake once first, so it has the real resting position. Each candidate shows
    how many new reports arrived while it was applied: `0 reports` means nothing
@@ -260,7 +268,7 @@ That is the expected outcome, and the point at which raw mode earns its keep.
    If the wheel disconnects mid-run, discover waits up to 10 s for it to reconnect, asks for another
    brake tap, and offers to carry on from the next candidate. The results file
    marks `Lost` and `Tried` per candidate.
-5. `.\x360wheel.exe discover --backend Raw --deep --interactive` — undocumented
+5. `.\WheelBridge.exe discover --backend Raw --deep --interactive` — undocumented
    command bytes as well. Packets on the never-send list (PROTOCOL.md 4.0.8)
    are skipped, including "command byte 0x03", whose delayed reset was what
    dropped the wheel after "command byte 0x04" in the first run.
@@ -269,7 +277,7 @@ That is the expected outcome, and the point at which raw mode earns its keep.
    hand near the rim:
 
    ```powershell
-   .\x360wheel.exe ffbtest
+   .\WheelBridge.exe ffbtest
    ```
 
    It resets the wheel's effects, sets full gain, switches the autocentre off,
@@ -288,8 +296,8 @@ That is the expected outcome, and the point at which raw mode earns its keep.
    To poke at single packets:
 
    ```powershell
-   .\x360wheel.exe send 00000B7F 00000B10        # gain full, autocentre off
-   .\x360wheel.exe send 00000B20                 # autocentre back on
+   .\WheelBridge.exe send 00000B7F 00000B10        # gain full, autocentre off
+   .\WheelBridge.exe send 00000B20                 # autocentre back on
    ```
 
    `send` prints each packet as sent (including the automatic toggle bit on
@@ -302,12 +310,12 @@ That is the expected outcome, and the point at which raw mode earns its keep.
    `torque` and `ffbdemo` use exactly that output:
 
    ```powershell
-   .\x360wheel.exe torque 32 3000       # hold +32 for 3 s: rim goes right
-   .\x360wheel.exe torque -32 3000      # rim goes left
-   .\x360wheel.exe torque 32 10000      # 10 s: longer than the effect's own
+   .\WheelBridge.exe torque 32 3000       # hold +32 for 3 s: rim goes right
+   .\WheelBridge.exe torque -32 3000      # rim goes left
+   .\WheelBridge.exe torque 32 10000      # 10 s: longer than the effect's own
                                         # duration, so this proves the keepalive
-   .\x360wheel.exe ffbdemo              # sine, amplitude 32, period 4 s, 20 s
-   .\x360wheel.exe ffbdemo --force 64 --period 2 --seconds 10
+   .\WheelBridge.exe ffbdemo              # sine, amplitude 32, period 4 s, 20 s
+   .\WheelBridge.exe ffbdemo --force 64 --period 2 --seconds 10
    ```
 
    `torque` bypasses the config. `ffbdemo` goes through the same mapping as

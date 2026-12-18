@@ -15,6 +15,18 @@ public struct WheelMotion
     public double Acceleration;
 }
 
+/// <summary>Which rumble motor, if any, an effect's texture also drives.</summary>
+public enum RumbleMotor
+{
+    None,
+
+    /// <summary>The small, high-pitched motor (byte 5 of the wheel's rumble packet).</summary>
+    Small,
+
+    /// <summary>The big, deep motor (byte 6).</summary>
+    Big,
+}
+
 public readonly record struct FfbStatus(
     int ActiveEffects,
     int AllocatedEffects,
@@ -55,6 +67,8 @@ public sealed class FfbEngine
     private bool _paused;
     private double _lastTorque;
     private int _lastActiveCount;
+    private double _lastRumbleSmall;
+    private double _lastRumbleBig;
 
     public FfbEngine(FfbConfig config, Action<string>? log = null)
     {
@@ -146,12 +160,9 @@ public sealed class FfbEngine
         e.DurationMs = r.Duration == 0xFFFF ? -1 : r.Duration;
         e.Gain = r.Gain / 255.0;
         e.Polar = r.Polar != 0;
-        // vJoy 2.2: polar direction is 0..0x7FFF over 360 degrees; the engine
-        // keeps the HID 0..255 scale. Cartesian components are 16-bit signed
-        // and only their sign matters for a one-axis wheel.
-        e.Direction = (byte)(((r.Direction & 0x7FFF) * 256 / 0x8000) & 0xFF);
-        e.DirX = (sbyte)(Math.Sign(unchecked((short)r.Direction)) * 127);
-        e.DirY = (sbyte)(Math.Sign(unchecked((short)r.DirY)) * 127);
+        e.Direction = PolarDirection(r.Direction);
+        e.DirX = CartesianSign(r.Direction);
+        e.DirY = CartesianSign(r.DirY);
 
         Verbose($"ffb: effect {r.EffectBlockIndex} = {r.EffectType}, " +
                 $"dur={(e.DurationMs < 0 ? "inf" : e.DurationMs + "ms")}, " +
@@ -171,6 +182,20 @@ public sealed class FfbEngine
     }
 
     private int _constantLogCount;
+
+    /// <summary>
+    /// vJoy 2.2 polar direction, 0..0x7FFF over 360 degrees, to the engine's
+    /// HID 0..255 scale (0x2000 = 90 degrees = 0x40). Rounded, so the 8191
+    /// that Assetto Corsa EVO sends for "east" lands on 0x40, not 0x3F; the
+    /// top of the range wraps to 0 (north).
+    /// </summary>
+    internal static byte PolarDirection(ushort raw) => (byte)((((raw & 0x7FFF) * 256 + 0x4000) / 0x8000) & 0xFF);
+
+    /// <summary>
+    /// vJoy 2.2 cartesian component, 16-bit two's complement, reduced to its
+    /// sign as -127 / 0 / +127: only the sign matters on a one-axis wheel.
+    /// </summary>
+    internal static sbyte CartesianSign(ushort raw) => (sbyte)(Math.Sign(unchecked((short)raw)) * 127);
 
     /// <summary>
     /// vJoy 2.2 hands signed effect values over as 16-bit two's complement
@@ -324,6 +349,21 @@ public sealed class FfbEngine
             _paused = false;
             _lastTorque = 0;
             _lastActiveCount = 0;
+            _lastRumbleSmall = _lastRumbleBig = 0;
+        }
+    }
+
+    /// <summary>
+    /// Rumble levels from the last <see cref="ComputeTorque"/>, 0..1 each:
+    /// texture and impacts, for the wheel's rumble motors. Always zero when
+    /// Ffb.RumbleMode is Off. The torque does not depend on this.
+    /// </summary>
+    public (double Small, double Big) Rumble
+    {
+        get
+        {
+            lock (_gate)
+                return (_lastRumbleSmall, _lastRumbleBig);
         }
     }
 
@@ -339,6 +379,7 @@ public sealed class FfbEngine
     {
         double total = 0;
         int active = 0;
+        double rumbleSmall = 0, rumbleBig = 0;
 
         lock (_gate)
         {
@@ -346,6 +387,7 @@ public sealed class FfbEngine
             {
                 _lastActiveCount = 0;
                 _lastTorque = 0;
+                _lastRumbleSmall = _lastRumbleBig = 0;
                 return 0;
             }
 
@@ -364,6 +406,18 @@ public sealed class FfbEngine
                 }
 
                 double force = EffectForce(e, wheel, t);
+
+                // Texture for the rumble motors, alongside (not instead of)
+                // the torque. Taken before the zero check: a periodic effect
+                // passes through zero every half cycle but is still buzzing.
+                var motor = RumbleRoute(e, _config);
+                if (motor != RumbleMotor.None)
+                {
+                    double level = RumbleLevel(e, t) * e.Gain * TypeGain(e.Type);
+                    if (motor == RumbleMotor.Small) rumbleSmall += level;
+                    else rumbleBig += level;
+                }
+
                 if (force == 0)
                 {
                     active++;
@@ -387,6 +441,9 @@ public sealed class FfbEngine
 
             _lastActiveCount = active;
             _lastTorque = total;
+            double rumbleScale = _deviceGain * _config.RumbleGain;
+            _lastRumbleSmall = Math.Clamp(rumbleSmall * rumbleScale, 0.0, 1.0);
+            _lastRumbleBig = Math.Clamp(rumbleBig * rumbleScale, 0.0, 1.0);
         }
 
         return total;
@@ -439,6 +496,77 @@ public sealed class FfbEngine
         }
 
         return magnitude * e.Envelope(tMs) * e.DirectionX();
+    }
+
+    /// <summary>
+    /// Whether an effect is texture for the rumble motors: a periodic effect
+    /// at or above Ffb.RumbleMinFrequencyHz (small motor from
+    /// RumbleHighFrequencyHz up, big motor below), or a constant or ramp
+    /// effect short enough to be an impact (big motor).
+    /// </summary>
+    internal static RumbleMotor RumbleRoute(FfbEffectState e, FfbConfig config)
+    {
+        if (config.RumbleMode == RumbleMode.Off)
+            return RumbleMotor.None;
+
+        switch (e.Type)
+        {
+            case FfbEffectType.Square:
+            case FfbEffectType.Sine:
+            case FfbEffectType.Triangle:
+            case FfbEffectType.SawtoothUp:
+            case FfbEffectType.SawtoothDown:
+            {
+                if (e.PeriodicPeriodMs <= 0)
+                    return RumbleMotor.None;
+                double hz = 1000.0 / e.PeriodicPeriodMs;
+                if (hz < config.RumbleMinFrequencyHz)
+                    return RumbleMotor.None;
+                return hz >= config.RumbleHighFrequencyHz ? RumbleMotor.Small : RumbleMotor.Big;
+            }
+
+            case FfbEffectType.Constant:
+            case FfbEffectType.Ramp:
+                return config.RumbleImpactMaxMs > 0 && e.DurationMs > 0 && e.DurationMs <= config.RumbleImpactMaxMs
+                    ? RumbleMotor.Big
+                    : RumbleMotor.None;
+
+            default:
+                return RumbleMotor.None;
+        }
+    }
+
+    /// <summary>
+    /// How hard an effect rumbles, 0..1, before gains: a periodic effect's
+    /// amplitude (not its instantaneous value) and a constant or ramp's
+    /// magnitude, both under the envelope.
+    /// </summary>
+    internal static double RumbleLevel(FfbEffectState e, double tMs)
+    {
+        double level = e.Type switch
+        {
+            FfbEffectType.Constant => Math.Abs(e.ConstantMagnitude),
+            FfbEffectType.Ramp => Math.Abs(e.RampStart + (e.RampEnd - e.RampStart) *
+                                           (e.DurationMs > 0 ? Math.Clamp(tMs / e.DurationMs, 0.0, 1.0) : 0.0)),
+            FfbEffectType.Square or FfbEffectType.Sine or FfbEffectType.Triangle
+                or FfbEffectType.SawtoothUp or FfbEffectType.SawtoothDown => e.PeriodicMagnitude,
+            _ => 0.0,
+        };
+        return Math.Clamp(level * e.Envelope(tMs), 0.0, 1.0);
+    }
+
+    /// <summary>
+    /// A rumble level 0..1 as a motor byte. Any non-zero level is lifted to
+    /// at least <paramref name="floorPercent"/>, because weak rumble is not
+    /// felt at all on this wheel (25% alone is not, 50% is).
+    /// </summary>
+    public static byte RumbleByte(double level, double floorPercent)
+    {
+        if (level < 0.01)
+            return 0;
+        double floor = Math.Clamp(floorPercent / 100.0, 0.0, 1.0);
+        double scaled = floor + (1.0 - floor) * Math.Clamp(level, 0.0, 1.0);
+        return (byte)Math.Round(scaled * 255.0);
     }
 
     internal static double PeriodicValue(FfbEffectState e, double tMs)

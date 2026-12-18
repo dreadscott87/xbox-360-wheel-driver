@@ -126,7 +126,7 @@ On the project's receiver and wheel, besides input reports **[hw]**:
 | `00 00 00 9S CC`, `00 00 00 AS CC` | after effect-channel packets | acknowledgements (section 4.0.5) **[x360tw]** |
 
 None of these has byte 1 = `0x01`, so none is decoded as input.
-`x360wheel monitor --backend Raw` prints each distinct one the first time it
+`WheelBridge monitor --backend Raw` prints each distinct one the first time it
 appears, with a timestamp.
 
 ### 2.2.1 Reports are sent only on change
@@ -214,6 +214,10 @@ which matches this project's step 3 result (vibration only) **[hw]**. Byte 4 is
 not "always zero" in general: it is the effect channel's report type, and `00`
 selects rumble (section 4.0).
 
+A level of about 25% on one motor alone is not felt; 50% is **[hw]**. The
+bridge's rumble texture (`Ffb.RumbleMode = Texture`) therefore lifts any
+non-zero level to at least `Ffb.RumbleFloorPercent` (40% by default).
+
 ### 3.2 LED
 
 ```
@@ -278,7 +282,7 @@ with `0x08`, so it is **not** in the `00 00 08` LED / power-off family.
 projects, independently of this one, and they agree byte for byte. It is an
 effect-upload protocol of exactly the kind section 4.2 below argued could not
 exist. Section 4.0 documents it; it has **not yet been verified on this
-project's wheel** — `x360wheel ffbtest` is the test. Sections 4.1–4.5 are kept
+project's wheel** — `WheelBridge ffbtest` is the test. Sections 4.1–4.5 are kept
 as the reasoning that led here, with the wrong conclusions marked.
 
 ### 4.0 The effect-upload protocol
@@ -305,6 +309,12 @@ Only `00 01 0F C0` reaches it **[x360tw]**.
   repeat a packet, flip bit 7 of `kk` **[x360tw]**; the patent describes a toggle
   bit in every message **[patent]**. `RawBackend` does this automatically for
   effect-channel packets.
+- **Rumble and the toggle.** Whether the wheel compares a packet with the
+  previous packet of any kind or only with the previous one of the same kind
+  is not known **[unverified]**. `RawBackend` never flips rumble (`kk` = `00`),
+  and compares each effect packet only with the last *effect* packet. So a
+  repeat is flipped even when rumble went out in between, which is correct
+  under either rule, because a flipped packet never equals an unflipped one.
 
 #### 4.0.2 Device control (`00 00 0B xx`)
 
@@ -597,7 +607,7 @@ Partial answer already: Wine's
 which matches Microsoft's ordinals for binary compatibility, declares ordinal 3
 as `XInputSetState(long ptr)` — two parameters — and lists no set-state variant
 of any kind. Windows appears never to have exposed the extra parameter, even
-privately. `x360wheel exports` checks this against the DLL actually on the
+privately. `WheelBridge exports` checks this against the DLL actually on the
 machine, since Wine only declares what it implements.
 
 ### 4.5 What is worth probing
@@ -605,7 +615,7 @@ machine, since Wine only declares what it implements.
 *Superseded by section 4.0. `discover` remains useful for rumble-channel
 questions, and now skips everything on the never-send list.*
 
-`x360wheel discover` walks the space, cheapest first:
+`WheelBridge discover` walks the space, cheapest first:
 
 1. **The rumble command's two bytes.** Tests whether the firmware routes them to
    the force motor. Needs no special setup — reachable from plain XInput, and

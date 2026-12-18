@@ -37,6 +37,8 @@ public sealed class BridgeRunner : IDisposable
     private const double StationaryAfterMs = 60;
     private double _nextFfbMs;
     private long _frames;
+    private readonly ButtonDebouncer _buttons;
+    private readonly bool _rumbleTexture;
 
     public BridgeRunner(AppConfig config, IWheelBackend backend, VJoyFeeder feeder)
     {
@@ -44,6 +46,8 @@ public sealed class BridgeRunner : IDisposable
         _backend = backend;
         _feeder = feeder;
 
+        _buttons = new ButtonDebouncer(config.Input.ButtonDebounceMs);
+        _rumbleTexture = config.Ffb.RumbleMode == RumbleMode.Texture;
         _engine = new FfbEngine(config.Ffb, config.Verbose ? Log : null);
         _ffbBridge = new VJoyFfbBridge(_engine, feeder.DeviceId, _clock);
 
@@ -104,6 +108,15 @@ public sealed class BridgeRunner : IDisposable
                     var motion = Motion(report, nowMs);
                     double torque = _engine.ComputeTorque(motion, nowMs);
                     _backend.SetForce(torque);
+
+                    // Texture on the rumble motors, alongside the steering
+                    // torque (raw Effect mode only; elsewhere the rumble
+                    // channels already carry the torque).
+                    if (_rumbleTexture && _backend is RawBackend { EffectOutput: not null } raw)
+                    {
+                        var (small, big) = _engine.Rumble;
+                        raw.SetRumble(small, big);
+                    }
                 }
             }
             else if (wasConnected)
@@ -114,6 +127,7 @@ public sealed class BridgeRunner : IDisposable
                     ? "Wheel disconnected - waiting for it to come back."
                     : "Waiting for the wheel's first report - it only reports changes, so tap a pedal.");
                 _engine.ResetAll();
+                _buttons.Reset();
                 _lastMotionMs = 0;
                 _lastVelocity = 0;
             }
@@ -166,7 +180,9 @@ public sealed class BridgeRunner : IDisposable
             _feeder.SetAxis(_combinedAxis, AxisShaping.ToAxisBipolar(throttle - brake, r.Min, r.Max));
         }
 
-        FeedButtons(report);
+        var debounced = report;
+        debounced.Buttons = _buttons.Update(report.Buttons, nowMs);
+        FeedButtons(debounced);
     }
 
     /// <summary>
@@ -264,7 +280,10 @@ public sealed class BridgeRunner : IDisposable
         Console.Write($"\rsteer {bar} {report.SteeringNormalized,6:+0.00;-0.00} | " +
                       $"thr {report.Accelerator,3} brk {report.Brake,3} | " +
                       $"force {force} {status.Torque,6:+0.00;-0.00} | " +
-                      (_backend is RawBackend { EffectOutput: { } fx } ? $"mm {fx.LastMagnitude,4} " : "") +
+                      (_backend is RawBackend { EffectOutput: { } fx } raw
+                          ? $"mm {fx.LastMagnitude,4} " +
+                            (_rumbleTexture ? $"rmb {raw.LastRumble.Small,3}/{raw.LastRumble.Big,3} " : "")
+                          : "") +
                       $"fx {status.ActiveEffects}/{status.AllocatedEffects} " +
                       $"pkts {_engine.PacketCount}   ");
     }

@@ -4,6 +4,7 @@ obj/
 
 # Generated at runtime next to the executable
 x360wheel.config.json
+WheelBridge.config.json
 discover-results.json
 
 # Editors

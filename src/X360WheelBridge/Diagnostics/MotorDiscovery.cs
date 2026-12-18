@@ -502,9 +502,10 @@ public static class MotorDiscovery
         {
             config.Ffb.RawForcePacket = winner.Template;
             config.Backend = WheelBackendKind.Raw;
-            config.Save(AppConfig.DefaultPath);
-            Console.WriteLine($"Saved to {AppConfig.DefaultPath}.");
-            Console.WriteLine("Next: run 'x360wheel characterize' to work out what values that byte takes.");
+            string path = string.IsNullOrEmpty(config.FilePath) ? AppConfig.DefaultPath : config.FilePath;
+            config.Save(path);
+            Console.WriteLine($"Saved to {path}.");
+            Console.WriteLine("Next: run 'WheelBridge characterize' to work out what values that byte takes.");
         }
 
         return 0;

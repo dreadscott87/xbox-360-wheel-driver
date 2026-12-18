@@ -1,7 +1,9 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using X360WheelBridge.Ffb;
 using X360WheelBridge.Native;
 
 namespace X360WheelBridge.Wheel;
@@ -60,6 +62,8 @@ public sealed class RawBackend : IWheelBackend
 
     private readonly int _slot;
     private readonly EffectForceOutput? _effect;
+    private readonly double _rumbleGain;
+    private readonly double _rumbleFloorPercent;
 
     /// <summary>
     /// The effect-upload force output (real torque), or null when
@@ -83,8 +87,10 @@ public sealed class RawBackend : IWheelBackend
         (_forceTemplate, _leftIndex, _rightIndex) = ParseForceTemplate(ffb.RawForcePacket);
         if (ffb.RawForceMode == RawForceMode.Effect)
             _effect = new EffectForceOutput(packet => SendRawPacket(packet), ffb);
+        _rumbleGain = ffb.RumbleMode == RumbleMode.Texture ? 1.0 : 0.0;
+        _rumbleFloorPercent = ffb.RumbleFloorPercent;
 
-        _reader = new Thread(ReadLoop) { IsBackground = true, Name = "x360wheel-usb-reader" };
+        _reader = new Thread(ReadLoop) { IsBackground = true, Name = "wheelbridge-usb-reader" };
         _reader.Start();
 
         // Ask the receiver whether a pad is bound to this slot, so a wheel that
@@ -356,6 +362,7 @@ public sealed class RawBackend : IWheelBackend
                 _presence = Presence.Absent;
                 _hasReport = false;
                 _effect?.Invalidate();   // the wheel forgets its effects when it drops
+                _rumbleSmall = _rumbleBig = 0;   // ...and its rumble
             }
         }
 
@@ -452,6 +459,47 @@ public sealed class RawBackend : IWheelBackend
         SetForceChannels(left, right);
     }
 
+    // Rumble texture (Effect mode). Sent on change, at most every
+    // RumbleMinIntervalMs; a held non-zero level is refreshed now and then in
+    // case a packet was lost on the radio link.
+    private const int RumbleMinIntervalMs = 20;
+    private const int RumbleRefreshMs = 500;
+    private readonly Stopwatch _rumbleClock = Stopwatch.StartNew();
+    private byte _rumbleSmall, _rumbleBig;
+    private double _rumbleSentMs = double.NegativeInfinity;
+
+    /// <summary>Last rumble bytes sent by <see cref="SetRumble"/> (small, big).</summary>
+    public (byte Small, byte Big) LastRumble => (_rumbleSmall, _rumbleBig);
+
+    /// <summary>
+    /// Effect mode: drives the rumble motors with texture, 0..1 per motor,
+    /// independently of the steering torque. Rate-limited and sent only on
+    /// change. Does nothing in RumblePacket mode, where the rumble packet
+    /// carries the torque itself.
+    /// </summary>
+    public void SetRumble(double small, double big)
+    {
+        if (_effect is null)
+            return;
+        byte s = FfbEngine.RumbleByte(small * _rumbleGain, _rumbleFloorPercent);
+        byte b = FfbEngine.RumbleByte(big * _rumbleGain, _rumbleFloorPercent);
+        SendRumble(s, b);
+    }
+
+    private void SendRumble(byte small, byte big)
+    {
+        double now = _rumbleClock.Elapsed.TotalMilliseconds;
+        bool changed = small != _rumbleSmall || big != _rumbleBig;
+        bool stopping = changed && small == 0 && big == 0;
+        bool refresh = !changed && (small | big) != 0 && now - _rumbleSentMs >= RumbleRefreshMs;
+        if (!stopping && !refresh && !(changed && now - _rumbleSentMs >= RumbleMinIntervalMs))
+            return;
+        SendRawPacket(WheelProtocol.Rumble(small, big));
+        _rumbleSmall = small;
+        _rumbleBig = big;
+        _rumbleSentMs = now;
+    }
+
     /// <summary>Effect mode only: sets the raw magnitude, -127..127, bypassing the mapping.</summary>
     public void SetEffectMagnitude(sbyte magnitude)
     {
@@ -484,7 +532,7 @@ public sealed class RawBackend : IWheelBackend
     }
 
     /// <summary>
-    /// Sends one packet with no danger check. Only for `x360wheel send --unsafe`.
+    /// Sends one packet with no danger check. Only for `WheelBridge send --unsafe`.
     /// </summary>
     public void SendRawPacketUnchecked(ReadOnlySpan<byte> packet) => Write(packet);
 
@@ -493,8 +541,8 @@ public sealed class RawBackend : IWheelBackend
     /// <summary>
     /// The wheel drops an effect-channel packet identical to the previous one
     /// (it treats it as a retransmission). Bit 7 of the report type is a toggle
-    /// it ignores, so a repeat goes out with that bit flipped. Rumble (report
-    /// type 00) is left alone. <see cref="LastSent"/> holds what went out.
+    /// it ignores, so a repeat of the last effect packet goes out with that bit
+    /// flipped. Rumble (report type 00) is never flipped and is not compared. <see cref="LastSent"/> holds what went out.
     /// </summary>
     private void Write(ReadOnlySpan<byte> packet)
     {
@@ -509,10 +557,10 @@ public sealed class RawBackend : IWheelBackend
                     buffer[4] ^= 0x80;
                 _lastEffectPacket = buffer;
             }
-            else if (buffer.Length >= 4 && buffer.AsSpan(0, 4).SequenceEqual(WheelProtocol.FfbHeader))
-            {
-                _lastEffectPacket = buffer;   // a rumble packet also counts as "the previous one"
-            }
+            // Rumble (report type 00) neither flips the toggle nor counts as
+            // "the previous packet": comparing effect packets only with each
+            // other means a repeat is flipped even with rumble sent in
+            // between, which is safe whichever way the wheel compares.
             LastSent = buffer;
             WinUsb.Write(_interface, _outPipe, buffer, out _);
         }
@@ -550,6 +598,7 @@ public sealed class RawBackend : IWheelBackend
         _throttle.Invalidate();
         _mapper.Reset();
         SetForceChannels(0, 0);
+        _rumbleSmall = _rumbleBig = 0;   // that was a rumble-off packet too
         _effect?.Zero();
     }
 

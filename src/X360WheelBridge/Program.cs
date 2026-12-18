@@ -3,6 +3,7 @@ using X360WheelBridge.Diagnostics;
 using X360WheelBridge.Wheel;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+try { Console.Title = "WheelBridge X360"; } catch { /* no console window (redirected) */ }
 
 var arguments = args.ToList();
 string command = arguments.FirstOrDefault(a => !a.StartsWith('-')) ?? "run";
@@ -94,7 +95,7 @@ switch (command.ToLowerInvariant())
             !byte.TryParse(arguments[0], out byte left) ||
             !byte.TryParse(arguments[1], out byte right))
         {
-            Console.Error.WriteLine("Usage: x360wheel force <left 0-255> <right 0-255> [duration-ms]");
+            Console.Error.WriteLine("Usage: WheelBridge force <left 0-255> <right 0-255> [duration-ms]");
             return 1;
         }
         int duration = arguments.Count > 2 && int.TryParse(arguments[2], out int d) ? d : 2000;
@@ -123,7 +124,7 @@ switch (command.ToLowerInvariant())
     {
         if (arguments.Count < 1 || !int.TryParse(arguments[0], out int mm))
         {
-            Console.Error.WriteLine("Usage: x360wheel torque <magnitude -127..127> [ms]   (+ = rim right)");
+            Console.Error.WriteLine("Usage: WheelBridge torque <magnitude -127..127> [ms]   (+ = rim right)");
             return 1;
         }
         int ms = arguments.Count > 1 && int.TryParse(arguments[1], out int t) ? t : 2000;
@@ -200,7 +201,7 @@ int Run()
         if (!feeder.Acquire(out string error))
         {
             Console.Error.WriteLine($"vJoy: {error}");
-            Console.Error.WriteLine("Run 'x360wheel info' for a full check of the setup.");
+            Console.Error.WriteLine("Run 'WheelBridge info' for a full check of the setup.");
             return 1;
         }
 
@@ -218,9 +219,11 @@ int Run()
         using (runner)
         {
             Console.WriteLine();
+            Console.WriteLine($"Config: {configPath}{(File.Exists(configPath) ? "" : "  (not present, using defaults - 'init' writes one)")}");
             Console.WriteLine($"Wheel:  {backend.Name} - {backend.Description}");
             Console.WriteLine($"vJoy:   device {feeder.DeviceId}, {feeder.ButtonCount} buttons, " +
                               $"force feedback {(feeder.HasFfb ? "enabled" : "DISABLED")}");
+            Console.WriteLine($"Input:  button debounce {(config.Input.ButtonDebounceMs > 0 ? config.Input.ButtonDebounceMs + " ms" : "off")}");
             Console.WriteLine($"Axes:   steering {config.SteeringAxis}, throttle {config.ThrottleAxis}, " +
                               $"brake {config.BrakeAxis}" +
                               (config.CombinedPedalsAxis.Equals("none", StringComparison.OrdinalIgnoreCase)
@@ -228,7 +231,8 @@ int Run()
             if (backend is RawBackend { EffectOutput: not null })
                 Console.WriteLine($"Force:  wheel force feedback motor (constant-force effect), device gain " +
                                   $"0x{config.Ffb.WheelDeviceGain:X2}, wheel autocentre " +
-                                  $"{(config.Ffb.KeepWheelAutocentre ? "kept on" : "off while bridging")}");
+                                  $"{(config.Ffb.KeepWheelAutocentre ? "kept on" : "off while bridging")}, " +
+                                  $"rumble {(config.Ffb.RumbleMode == RumbleMode.Texture ? $"texture x{config.Ffb.RumbleGain:0.##}" : "off")}");
             else if (backend is RawBackend raw)
                 Console.WriteLine($"Force:  rumble packet {raw.ForcePacketDescription}  mode {config.Ffb.OutputMode} (vibration only)");
             else
@@ -287,7 +291,7 @@ IWheelBackend? OpenBackend(AppConfig cfg)
     foreach (string error in errors.Where(e => !string.IsNullOrWhiteSpace(e)))
         Console.Error.WriteLine("  " + error);
     Console.Error.WriteLine();
-    Console.Error.WriteLine("Run 'x360wheel info' for a full check of the setup.");
+    Console.Error.WriteLine("Run 'WheelBridge info' for a full check of the setup.");
     return null;
 }
 
@@ -311,9 +315,9 @@ int WriteDefaultConfig(string path)
 void PrintUsage()
 {
     Console.WriteLine("""
-        x360wheel - Xbox 360 Wireless Racing Wheel bridge for Windows
+        WheelBridge X360 - for the Xbox 360 Wireless Racing Wheel, on Windows
 
-        Usage: x360wheel <command> [options]
+        Usage: WheelBridge <command> [options]
 
         Commands:
           run                Bridge the wheel to the vJoy device (default).
@@ -349,6 +353,6 @@ void PrintUsage()
           --seconds <s>      ffbdemo: how long to run (20).
           --period <s>       ffbdemo: sine period in seconds (4).
 
-        Start with 'x360wheel info'.
+        Start with 'WheelBridge info'.
         """);
 }

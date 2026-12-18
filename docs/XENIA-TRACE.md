@@ -110,7 +110,7 @@ worth doing on its own:
 2. Bind the wheel and drive a lap in Forza 2.
 
 Xenia forwards the game's `X_INPUT_VIBRATION` straight to `XInputSetState` on
-Windows, which is the same path `x360wheel force` uses. So this is the desk test
+Windows, which is the same path `WheelBridge force` uses. So this is the desk test
 from [the run sheet](TESTING.md) driven by a real game instead of a synthetic
 sweep — with the advantage that Forza is sending the values the wheel was tuned
 for. If the wheel comes alive here, the rumble channel reaches the force motor

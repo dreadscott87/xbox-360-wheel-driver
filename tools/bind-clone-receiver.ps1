@@ -37,7 +37,7 @@
 
 .PARAMETER Driver
     Xusb (default): the Microsoft Xbox 360 receiver driver.
-    WinUSB: generic WinUSB, for `x360wheel --backend Raw` and `discover`.
+    WinUSB: generic WinUSB, for `WheelBridge --backend Raw` and `discover`.
 
 .PARAMETER InstanceId
     Device instance ID to bind. Defaults to the single present device matching
@@ -646,7 +646,7 @@ if ($Driver -eq 'WinUSB') {
         Write-Bad "Bound to WinUSB, but raw mode cannot open it: $probe"
         exit 1
     }
-    Write-Good 'Receiver is on WinUSB and opens the way the bridge does. Next: x360wheel info, then monitor --backend Raw.'
+    Write-Good 'Receiver is on WinUSB and opens the way the bridge does. Next: WheelBridge info, then monitor --backend Raw.'
     Write-Info 'XInput no longer sees the wheel. Re-run without -Driver to go back to the Xbox 360 driver.'
 } else {
     Write-Good 'Receiver is bound to the Xbox 360 driver. If the wheel is not seen, pair it: receiver button, then the wheel connect button.'
