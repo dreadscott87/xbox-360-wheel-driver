@@ -126,7 +126,10 @@ public sealed class BridgeRunner : IDisposable
                 Console.WriteLine(_backend.LinkState == WheelLinkState.Disconnected
                     ? "Wheel disconnected - waiting for it to come back."
                     : "Waiting for the wheel's first report - it only reports changes, so tap a pedal.");
-                _engine.ResetAll();
+                // Keep the game's effects: vJoy (what the game talks to) never
+                // went away, so the game will not re-upload them. Wiping them here
+                // left the wheel with no force after any wheel drop-out until the
+                // game restarted. The wheel-side motor setup redoes itself.
                 _buttons.Reset();
                 _lastMotionMs = 0;
                 _lastVelocity = 0;
