@@ -450,6 +450,13 @@ already sending force feedback, `run` first tries a gentle re-init after 5 s
 back. Stop the bridge with Ctrl+C or by closing its window; both now run the
 wheel's clean shutdown.
 
+**The game freezes ("not responding") while the bridge runs.** Older builds
+did this when their console window was paused, for example by a click in it
+with QuickEdit on: console output blocked vJoy's force-feedback callback,
+and the game waited on vJoy. The bridge now switches QuickEdit off for its
+own window and never writes to the console from the force path. If the
+console is stuck, lines are dropped and counted instead.
+
 **The wheel swings from lock to lock on a straight.** The game's centring
 force is strong and the wheel has no damping of its own, so each correction
 overshoots: the status line shows steer and force flipping sign every sample.

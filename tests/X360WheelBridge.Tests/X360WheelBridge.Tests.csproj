@@ -23,6 +23,7 @@
   <ItemGroup>
     <Compile Include="Tests.cs" />
     <Compile Include="../../src/X360WheelBridge/AppConfig.cs" />
+    <Compile Include="../../src/X360WheelBridge/ConsoleOutput.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/FfbEffectState.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/FfbEngine.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/TextureExtractor.cs" />

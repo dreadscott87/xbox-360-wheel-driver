@@ -117,8 +117,7 @@ public sealed class BridgeRunner : IDisposable
             {
                 if (!wasConnected)
                 {
-                    Console.WriteLine();
-                    Console.WriteLine("Wheel reporting.");
+                    Out.Line("Wheel reporting.");
                     wasConnected = true;
                 }
 
@@ -144,8 +143,7 @@ public sealed class BridgeRunner : IDisposable
             else if (wasConnected)
             {
                 wasConnected = false;
-                Console.WriteLine();
-                Console.WriteLine(_backend.LinkState == WheelLinkState.Disconnected
+                Out.Line(_backend.LinkState == WheelLinkState.Disconnected
                     ? "Wheel disconnected - waiting for it to come back."
                     : "Waiting for the wheel's first report - it only reports changes, so tap a pedal.");
                 // Keep the game's effects: vJoy (what the game talks to) never
@@ -163,8 +161,7 @@ public sealed class BridgeRunner : IDisposable
                 DrawStatus();
             if (_frames % 250 == 0 && _backend is RawBackend stallCheck && stallCheck.TakeInputStallHint() is { } hint)
             {
-                Console.WriteLine();
-                Console.WriteLine(hint);
+                Out.Line(hint);
             }
             if (_backend is RawBackend silent)
                 RecoverSilentWheel(silent, nowMs);
@@ -217,8 +214,7 @@ public sealed class BridgeRunner : IDisposable
         debounced.Buttons = _buttons.Update(report.Buttons, nowMs);
         if (_config.Verbose && debounced.Buttons != _lastLoggedButtons)
         {
-            Console.WriteLine();
-            Console.WriteLine($"  buttons {debounced.Buttons:X4} (raw {report.Buttons:X4})");
+            Out.Line($"  buttons {debounced.Buttons:X4} (raw {report.Buttons:X4})");
             _lastLoggedButtons = debounced.Buttons;
         }
         FeedButtons(debounced);
@@ -240,8 +236,7 @@ public sealed class BridgeRunner : IDisposable
             _padEnabled = !_padEnabled;
             if (!_padEnabled && _forwardRumble && _backend is RawBackend raw)
                 raw.SetExternalRumble(0, 0);
-            Console.WriteLine();
-            Console.WriteLine(_padEnabled
+            Out.Line(_padEnabled
                 ? $"Virtual Xbox 360 controller ON ({_config.Pad.Mode}). Back+Start for {_config.Pad.ToggleHoldMs} ms to switch it off."
                 : "Virtual Xbox 360 controller OFF (neutral). Back+Start again to switch it back on.");
         }
@@ -261,8 +256,7 @@ public sealed class BridgeRunner : IDisposable
         catch (Exception ex)
         {
             // Never take the bridge down for the pad.
-            Console.WriteLine();
-            Console.WriteLine($"Virtual Xbox 360 controller stopped ({ex.GetType().Name}: {ex.Message}); carrying on without it.");
+            Out.Line($"Virtual Xbox 360 controller stopped ({ex.GetType().Name}: {ex.Message}); carrying on without it.");
             try { _pad.Dispose(); } catch { }
             _pad = null;
         }
@@ -368,8 +362,7 @@ public sealed class BridgeRunner : IDisposable
                 break;
             case SilentWheelRecovery.Step.Hint:
                 raw.SuppressInputStallHint();
-                Console.WriteLine();
-                Console.WriteLine(InputStallDetector.Hint +
+                Out.Line(InputStallDetector.Hint +
                     " (The re-init did not help. If you simply haven't touched the wheel or pedals, ignore this.)");
                 break;
             case SilentWheelRecovery.Step.Recovered:
@@ -387,7 +380,7 @@ public sealed class BridgeRunner : IDisposable
         string bar = Meter(report.SteeringNormalized);
         string force = Meter(status.Torque);
 
-        Console.Write($"\rsteer {bar} {report.SteeringNormalized,6:+0.00;-0.00} | " +
+        Out.Status($"steer {bar} {report.SteeringNormalized,6:+0.00;-0.00} | " +
                       $"thr {report.Accelerator,3} brk {report.Brake,3} btn {_buttons.State:X4} | " +
                       $"force {force} {status.Torque,6:+0.00;-0.00} | " +
                       (_backend is RawBackend { EffectOutput: { } fx } raw
@@ -413,8 +406,7 @@ public sealed class BridgeRunner : IDisposable
 
     private static void Log(string message)
     {
-        Console.WriteLine();
-        Console.WriteLine($"  {message}");
+        Out.Line($"  {message}");
     }
 
     public void Dispose()

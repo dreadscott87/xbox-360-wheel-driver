@@ -6,6 +6,9 @@ using X360WheelBridge.Wheel;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 try { Console.Title = "WheelBridge X360"; } catch { /* no console window (redirected) */ }
+// A click in the window must not pause the bridge (and, through vJoy's FFB
+// callback, the game). Best effort; see Native/ConsoleMode.cs.
+X360WheelBridge.Native.ConsoleMode.DisableQuickEdit();
 
 var arguments = args.ToList();
 string command = arguments.FirstOrDefault(a => !a.StartsWith('-')) ?? "run";
@@ -303,6 +306,9 @@ int RunBridge()
         pad?.Dispose();
     }
 
+    // The run loop wrote through the non-blocking console; let it finish
+    // before writing directly again, without waiting on a stuck window.
+    Out.Flush();
     Console.WriteLine();
     Console.WriteLine("Stopped.");
     return 0;

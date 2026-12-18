@@ -111,6 +111,11 @@ dotnet run --project tests\X360WheelBridge.Tests   # from the repo root
 - The FFB maths has been cross-checked against Linux `ff-memless.c` (direction
   convention) and OpenFFBoard (condition and periodic formulas). Check changes
   to `FfbEngine` against those rather than reasoning from first principles.
+- Nothing on the vJoy FFB callback thread or in the run loop may write to
+  `Console` directly: use `Out.Line` / `Out.Status` (`ConsoleOutput.cs`, a
+  bounded queue that drops when full). A QuickEdit-paused console once
+  blocked the FFB callback and hung AC EVO. `Program` also turns QuickEdit
+  off for its own window (`Native/ConsoleMode.cs`).
 - `discover` must not send anything in the `00 00 08` command family: that
   prefix covers the LED command and the power-off command, and a stray probe
   would switch the wheel off mid-run.

@@ -507,6 +507,49 @@ Console.WriteLine("Connected-but-silent hint");
 }
 
 Console.WriteLine();
+Console.WriteLine("Non-blocking console (QuickEdit-paused window)");
+{
+    // A sink that blocks like a paused console window, until released.
+    var release = new ManualResetEventSlim(false);
+    var entered = new ManualResetEventSlim(false);
+    var written = new List<string>();
+    void Sink(string text)
+    {
+        entered.Set();
+        release.Wait();
+        lock (written) written.Add(text);
+    }
+
+    var con = new NonBlockingConsole(Sink, capacity: 4);
+    con.WriteLine("first");                       // taken by the drain thread, which then blocks
+    Check("drain thread reached the blocked sink", entered.Wait(2000), "");
+
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    int accepted = 0;
+    for (int i = 0; i < 10; i++)
+        if (con.WriteLine($"line {i}")) accepted++;
+    for (int i = 0; i < 1000; i++)
+        con.Status($"status {i}");                // status never queues
+    long elapsedMs = clock.ElapsedMilliseconds;
+
+    Check("writes return at once while the console is blocked", elapsedMs < 200, $"{elapsedMs} ms");
+    Check("queue holds its capacity", accepted == 4 && con.Pending == 4, $"accepted {accepted}, pending {con.Pending}");
+    Check("the rest is dropped and counted", con.Dropped == 6, $"dropped {con.Dropped}");
+    Check("flush gives up on a stuck console", !con.Flush(TimeSpan.FromMilliseconds(50)), "");
+
+    release.Set();
+    Check("flush succeeds once the console moves", con.Flush(TimeSpan.FromSeconds(2)), "");
+    string all;
+    lock (written) all = string.Concat(written);
+    Check("queued lines come out in order", all.IndexOf("line 0") < all.IndexOf("line 3") && all.Contains("line 3")
+        && !all.Contains("line 4"), "");
+    Check("the drop count is reported, after the queued lines", all.Contains("6 console lines dropped")
+        && all.IndexOf("6 console lines dropped") > all.IndexOf("line 3"), "");
+    Check("only the newest status is drawn", all.Contains("status 999") && !all.Contains("status 998"), "");
+    con.Dispose();
+}
+
+Console.WriteLine();
 Console.WriteLine("Silent wheel recovery");
 {
     var r = new SilentWheelRecovery();
