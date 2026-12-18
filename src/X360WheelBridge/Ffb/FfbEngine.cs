@@ -1,4 +1,5 @@
 using X360WheelBridge.Native;
+using X360WheelBridge.Wheel;
 
 namespace X360WheelBridge.Ffb;
 
@@ -490,6 +491,7 @@ public sealed class FfbEngine
             _texture.Reset();
             _dampVelocity = 0;
             _lastComputeMs = double.NaN;
+            Array.Clear(_native);
         }
     }
 
@@ -531,6 +533,7 @@ public sealed class FfbEngine
         int active = 0;
         double rumbleSmall = 0, rumbleBig = 0;
         double openLoop = 0;   // game force from non-condition effects, for texture
+        Array.Clear(_nativeAcc);
         double closedLoop = 0; // condition effects, computed from the wheel's motion
 
         lock (_gate)
@@ -543,6 +546,7 @@ public sealed class FfbEngine
                 _texture.Reset();
                 _dampVelocity = 0;
                 _lastComputeMs = double.NaN;
+                Array.Clear(_native);
                 return 0;
             }
 
@@ -577,6 +581,16 @@ public sealed class FfbEngine
                 if (total_ms >= 0 && t >= total_ms)
                 {
                     e.Playing = false;
+                    continue;
+                }
+
+                // Native conditions: the wheel plays them itself. Collected
+                // here as condition blocks instead of being turned into torque.
+                if (e.IsCondition && NativeConditionsActive)
+                {
+                    if (e.HasCondition)
+                        AddNative(e);
+                    active++;
                     continue;
                 }
 
@@ -634,13 +648,15 @@ public sealed class FfbEngine
             // effect) and kept out of the rumble texture, which reads only
             // openLoop.
             _dampVelocity = LowPass(_dampVelocity, wheel.Velocity, BridgeDampingFilterHz, dt);
-            total += BridgeDamperTorque(_dampVelocity, _config.BridgeDamping);
+            total += BridgeDamperTorque(_dampVelocity, _config.BridgeDamping ?? FfbConfig.DefaultBridgeDamping);
 
             total = Math.Clamp(total, -1.0, 1.0);
             total = SlewLimit(_lastTorque, total, _config.MaxSlewPerSecond, dt);
 
             _lastActiveCount = active;
             _lastTorque = total;
+            for (int k = 0; k < 4; k++)
+                _native[k] = _nativeAcc[k]?.ToBlock();
             if (_config.RumbleMode == RumbleMode.Auto)
             {
                 _texture.Threshold = _config.RumbleTextureThreshold;
@@ -654,6 +670,55 @@ public sealed class FfbEngine
         }
 
         return total;
+    }
+
+    /// <summary>
+    /// Set by the runner when the wheel can play condition effects itself
+    /// (raw effect mode with Ffb.NativeConditions). Playing spring, damper,
+    /// inertia and friction effects then add no torque; they come out of
+    /// <see cref="NativeConditions"/> instead.
+    /// </summary>
+    public bool NativeConditionsActive { get; set; }
+
+    /// <summary>
+    /// The game's playing condition effects from the last ComputeTorque,
+    /// summed per type like nixxou/x360wheel-ffb does: coefficients add (each
+    /// scaled by its effect gain, type gain, device gain and OverallGain),
+    /// saturations take the largest, centre and dead band the last. Order:
+    /// spring, damper, inertia, friction; null = none playing.
+    /// </summary>
+    public ConditionBlock?[] NativeConditions
+    {
+        get { lock (_gate) return (ConditionBlock?[])_native.Clone(); }
+    }
+
+    private readonly ConditionBlock?[] _native = new ConditionBlock?[4];
+    private readonly NativeAccumulator?[] _nativeAcc = new NativeAccumulator?[4];
+
+    private sealed class NativeAccumulator
+    {
+        public double Center, Right, Left, RightSat, LeftSat, Deadband;
+        public ConditionBlock ToBlock() => ConditionBlock.FromFractions(Center, Right, Left, RightSat, LeftSat, Deadband);
+    }
+
+    private static int NativeSlot(FfbEffectType type) => type switch
+    {
+        FfbEffectType.Spring => 0,
+        FfbEffectType.Damper => 1,
+        FfbEffectType.Inertia => 2,
+        _ => 3,   // friction
+    };
+
+    private void AddNative(FfbEffectState e)
+    {
+        double g = e.Gain * TypeGain(e.Type) * _deviceGain * _config.OverallGain;
+        var a = _nativeAcc[NativeSlot(e.Type)] ??= new NativeAccumulator();
+        a.Center = e.CenterOffset;
+        a.Right += e.PosCoeff * g;
+        a.Left += e.NegCoeff * g;
+        a.RightSat = Math.Max(a.RightSat, e.PosSaturation * Math.Min(g, 1.0));
+        a.LeftSat = Math.Max(a.LeftSat, e.NegSaturation * Math.Min(g, 1.0));
+        a.Deadband = e.DeadBand;
     }
 
     /// <summary>

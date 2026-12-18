@@ -255,6 +255,17 @@ wheel (−127…127, + = right).
   - Try `MaxSlewPerSecond` 0 (off) against 8 and say which is calmer. A slew
     limit can also add lag.
   - Report whether kerbs and impacts still feel sharp.
+- **on-wheel damper** (`Ffb.WheelDamper`, raw mode):
+  - Before a game, run `WheelBridge torque 24 1500` and report its "Sign
+    check" line.
+  - Run `WheelBridge damper 0.3`, then `damper 0.6`, then `damper 1`. Flick
+    the rim each time and report whether it feels heavier and stops sooner.
+  - Run `WheelBridge spring 0.5` and turn the rim off centre: it should pull
+    back.
+  - In AC EVO, with `BridgeDamping` unset (the `Damping:` header line says
+    "automatic: off while the wheel damps"), drive straight hands-off.
+    Report the lowest `WheelDamper` that stops the swing. Only then raise
+    `OverallGain` for more corner force.
 - **restart under a running game**: with the game in a session, stop the
   bridge with Ctrl+C, start it again, and drive. Then do the same closing
   the window instead of Ctrl+C. Report whether the wheel comes back without

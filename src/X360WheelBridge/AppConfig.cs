@@ -168,8 +168,32 @@ public sealed class FfbConfig
     /// the friction a real wheel has and this one lacks: without it a strong
     /// centring force from the game overshoots, and the game's correction
     /// overshoots back (a limit cycle). 0 turns it off.
+    ///
+    /// Not set (null): 0 when <see cref="WheelDamper"/> runs on the wheel
+    /// (raw effect mode), else <see cref="DefaultBridgeDamping"/>. This damper
+    /// acts through the whole input-game-output loop, so it arrives late; the
+    /// wheel's own damper does not.
     /// </summary>
-    public double BridgeDamping { get; set; } = 0.15;
+    public double? BridgeDamping { get; set; }
+
+    public const double DefaultBridgeDamping = 0.15;
+
+    /// <summary>
+    /// Damper effect played by the wheel itself (raw effect mode): created
+    /// alongside the constant force and kept running all session. The wheel
+    /// computes it from its own speed, so unlike BridgeDamping it adds no
+    /// loop delay and can stop the hands-off oscillation. 0..1 (coefficient
+    /// 127 at 1.0); 0 turns it off. Bench measurements [x360tw] found the
+    /// wheel's damper weak even at full, so 0.5-1.0 may be needed.
+    /// </summary>
+    public double WheelDamper { get; set; } = 0.3;
+
+    /// <summary>
+    /// Play the game's own condition effects (spring, damper, inertia,
+    /// friction) on the wheel instead of computing them on the PC (raw
+    /// effect mode). Zero latency for game dampers and springs.
+    /// </summary>
+    public bool NativeConditions { get; set; } = true;
 
     /// <summary>
     /// Fastest the output torque may change, in full scale per second, so it
@@ -478,7 +502,9 @@ public sealed class AppConfig
         Ffb.ResendIntervalMs = Math.Clamp(Ffb.ResendIntervalMs, 0, 5000);
         Ffb.IdleSpringGain = Math.Clamp(Ffb.IdleSpringGain, 0.0, 1.0);
         Ffb.OutputSmoothing = Math.Clamp(Ffb.OutputSmoothing, 0.0, 0.95);
-        Ffb.BridgeDamping = Math.Clamp(Ffb.BridgeDamping, 0.0, 2.0);
+        if (Ffb.BridgeDamping is { } bd)
+            Ffb.BridgeDamping = Math.Clamp(bd, 0.0, 2.0);
+        Ffb.WheelDamper = Math.Clamp(Ffb.WheelDamper, 0.0, 1.0);
         Ffb.MaxSlewPerSecond = Math.Clamp(Ffb.MaxSlewPerSecond, 0.0, 1000.0);
         Ffb.WheelDeviceGain = Math.Clamp(Ffb.WheelDeviceGain, 0x40, 0x7F);
         Ffb.RumbleGain = Math.Clamp(Ffb.RumbleGain, 0.0, 4.0);

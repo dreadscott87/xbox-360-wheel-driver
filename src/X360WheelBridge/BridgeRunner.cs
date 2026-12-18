@@ -40,6 +40,10 @@ public sealed class BridgeRunner : IDisposable
     private const double StationaryAfterMs = 60;
     private double _nextFfbMs;
     private long _frames;
+    private readonly EffectForceOutput? _wheelEffects;
+
+    /// <summary>Damping in use, for the run header.</summary>
+    public string DampingDescription { get; }
     private readonly ushort _padButtonMask;
     private readonly SilentWheelRecovery _recovery = new();
     private readonly ButtonDebouncer _buttons;
@@ -75,6 +79,25 @@ public sealed class BridgeRunner : IDisposable
         _buttons = new ButtonDebouncer(config.Input.ButtonDebounceMs);
         _rumbleTexture = config.Ffb.RumbleMode != RumbleMode.Off;
         _engine = new FfbEngine(config.Ffb, config.Verbose ? Log : null);
+
+        // On-wheel conditions (raw effect mode): the bridge's damper and,
+        // with Ffb.NativeConditions, the game's own springs and dampers run
+        // on the wheel, with no loop delay. The PC-side damper then defaults
+        // to off: it acts through the whole loop and arrives late.
+        _wheelEffects = (backend as RawBackend)?.EffectOutput;
+        _engine.NativeConditionsActive = _wheelEffects is not null && config.Ffb.NativeConditions;
+        bool bridgeDampingAuto = config.Ffb.BridgeDamping is null;
+        config.Ffb.BridgeDamping ??= _wheelEffects is not null && config.Ffb.WheelDamper > 0
+            ? 0.0 : FfbConfig.DefaultBridgeDamping;
+        DampingDescription =
+            (_wheelEffects is null
+                ? "on the wheel: n/a (needs raw effect mode)"
+                : config.Ffb.WheelDamper > 0
+                    ? $"on the wheel {config.Ffb.WheelDamper:0.00} (damper effect {EffectForceOutput.WheelDamperIndex})"
+                    : "on the wheel off (Ffb.WheelDamper 0)") +
+            $"; bridge {config.Ffb.BridgeDamping:0.00}" +
+            (bridgeDampingAuto ? (config.Ffb.BridgeDamping == 0 ? " (automatic: off while the wheel damps)" : " (automatic)") : " (Ffb.BridgeDamping)") +
+            $"; game conditions {(_engine.NativeConditionsActive ? "on the wheel" : "on the PC")}";
         _ffbBridge = new VJoyFfbBridge(_engine, feeder.DeviceId, _clock);
 
         _steeringAxis = ResolveAxis(config.SteeringAxis, "SteeringAxis");
@@ -162,6 +185,11 @@ public sealed class BridgeRunner : IDisposable
                     _nextFfbMs = nowMs + ffbIntervalMs;
                     var motion = Motion(report, nowMs);
                     double torque = _engine.ComputeTorque(motion, nowMs);
+                    if (_engine.NativeConditionsActive && _wheelEffects is not null)
+                    {
+                        var n = _engine.NativeConditions;
+                        _wheelEffects.SetNativeConditions(n[0], n[1], n[2], n[3]);
+                    }
                     _backend.SetForce(torque);
 
                     // Texture on the rumble motors, alongside the steering

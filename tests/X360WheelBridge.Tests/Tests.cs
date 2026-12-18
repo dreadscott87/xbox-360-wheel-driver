@@ -247,7 +247,7 @@ Console.WriteLine("Effect force output (raw mode)");
         EffectForceOutput.ClampGain(0) == 0x40 && EffectForceOutput.ClampGain(0x200) == 0x7F, "");
 
     var sent = new List<byte[]>();
-    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0 });
+    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0 });
     bool Is(byte[] p, byte[] want) => p.AsSpan().SequenceEqual(want);
     int Count(byte[] want) => sent.Count(p => Is(p, want));
 
@@ -878,6 +878,114 @@ Console.WriteLine("Virtual Xbox 360 controller mapping");
     Check("chord hiding still works with a mask",
         PadMapper.Map(bs, PadMode.MenuOnly, true, true, menuMask).Buttons == 0, "");
     Check("describe", PadMapper.DescribeMask(menuMask) == "A, B, Back, Start, DPad", PadMapper.DescribeMask(menuMask));
+}
+
+Console.WriteLine();
+Console.WriteLine("On-wheel condition effects");
+{
+    string H(byte[] p) => Convert.ToHexString(p);
+    Check("create damper at 2: 00 01 0F C0 02 02 05 09 FF FF 00 01",
+        H(WheelProtocol.CreateCondition(2, WheelProtocol.EffectTypeDamper)) == "00010FC002020509FFFF0001", H(WheelProtocol.CreateCondition(2, 0x09)));
+    Check("create spring at 3: type 08",
+        H(WheelProtocol.CreateCondition(3, WheelProtocol.EffectTypeSpring)) == "00010FC002030508FFFF0001", "");
+    bool threw = false;
+    try { WheelProtocol.CreateCondition(2, 0x01); } catch (ArgumentOutOfRangeException) { threw = true; }
+    Check("a non-condition type is refused", threw, "");
+
+    var sym = ConditionBlock.Symmetric(0.3);
+    Check("0.3 symmetric: coefficients 38, saturations 127", sym == new ConditionBlock(0, 38, 38, 127, 127, 0), sym.ToString());
+    Check("condition block: 04 ii CP PC NC PS NS DB",
+        H(WheelProtocol.Condition(2, sym)) == "00010FC00402002626" + "7F7F00", H(WheelProtocol.Condition(2, sym)));
+    var neg = ConditionBlock.FromFractions(-0.5, 1.0, -1.0, 1.0, 0.5, 0.1);
+    Check("signed bytes: centre -0.5 = C0 (-64), coeff -1 = 81",
+        H(WheelProtocol.Condition(4, neg)) == "00010FC00404C07F817F400D", H(WheelProtocol.Condition(4, neg)));
+    Check("full scale is 127 / -127", WheelProtocol.ToSigned(1.0) == 127 && WheelProtocol.ToSigned(-2.0) == -127, "");
+    Check("condition packets are not on the never-send list",
+        WheelProtocol.WhyDangerous(WheelProtocol.Condition(2, sym)) is null
+        && WheelProtocol.WhyDangerous(WheelProtocol.CreateCondition(2, 0x09)) is null, "");
+
+    // The bridge's wheel damper: created and started with the constant, kept alive, freed at exit.
+    var sent = new List<byte[]>();
+    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0.3 });
+    bool Has(byte[] want) => sent.Any(p => p.AsSpan().SequenceEqual(want));
+    int IndexOf(byte[] want) => sent.FindIndex(p => p.AsSpan().SequenceEqual(want));
+    fx.Update(0);          // setup (constant)
+    fx.Update(0);          // conditions follow on the next tick
+    Check("wheel damper created at index 2 as a damper", Has(WheelProtocol.CreateCondition(2, 0x09)), "");
+    Check("its condition block is sent after the create",
+        IndexOf(WheelProtocol.Condition(2, sym)) > IndexOf(WheelProtocol.CreateCondition(2, 0x09)), "");
+    Check("and it is started", Has(WheelProtocol.Start(2)), "");
+    Check("the constant stays at index 1", Has(WheelProtocol.CreateConstant(1, 0xFF)) && Has(WheelProtocol.Start(1)), "");
+    Check("one condition playing", fx.ConditionsPlaying == 1, $"{fx.ConditionsPlaying}");
+    int n = sent.Count;
+    fx.Update(0);
+    Check("nothing more while unchanged", sent.Count == n, $"{sent.Count - n}");
+    Check("no damper packet is on the never-send list", sent.All(p => WheelProtocol.WhyDangerous(p) is null), "");
+
+    // Reconnect: everything comes back after the next setup.
+    fx.Invalidate();
+    Thread.Sleep(1050);
+    sent.Clear();
+    fx.Update(0);
+    fx.Update(0);
+    Check("after a reconnect the damper is created again",
+        Has(WheelProtocol.CreateCondition(2, 0x09)) && Has(WheelProtocol.Start(2)), "");
+
+    // Native game conditions: index 3..6, stopped when the game stops them.
+    sent.Clear();
+    var spring = ConditionBlock.Symmetric(0.5);
+    fx.SetNativeConditions(spring, null, null, null);
+    fx.Update(0);
+    Check("game spring created at index 3 and started",
+        Has(WheelProtocol.CreateCondition(3, 0x08)) && Has(WheelProtocol.Condition(3, spring)) && Has(WheelProtocol.Start(3)), "");
+    sent.Clear();
+    fx.SetNativeConditions(null, null, null, null);
+    fx.Update(0);
+    Check("game spring stopped when no longer playing", Has(WheelProtocol.Stop(3)) && sent.Count == 1, $"{sent.Count}");
+
+    sent.Clear();
+    fx.Shutdown();
+    Check("shutdown stops and frees the damper", Has(WheelProtocol.Stop(2)) && Has(WheelProtocol.Free(2)), "");
+    Check("shutdown frees the game's spring slot too", Has(WheelProtocol.Free(3)), "");
+
+    Check("WheelDamper 0: no damper", new EffectForceOutput(_ => { }, new FfbConfig { WheelDamper = 0 }).WheelDamperBlock is null, "");
+
+    // Engine: with native conditions on, a game spring adds no PC torque and comes out as a block.
+    var engine = new FfbEngine(Plain());
+    engine.NativeConditionsActive = true;
+    engine.ApplyEffectReport(new FfbEffReport
+    {
+        EffectBlockIndex = 1, EffectType = FfbEffectType.Spring, Duration = 0xFFFF, Gain = 255, Polar = 1, Direction = 0x2000,
+    });
+    engine.ApplyCondition(new FfbEffCond { EffectBlockIndex = 1, PosCoeff = 5000, NegCoeff = 5000, PosSatur = 10000, NegSatur = 10000 });
+    engine.ApplyOperation(new FfbEffOp { EffectBlockIndex = 1, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
+    Near("native: no PC torque from the game spring", engine.ComputeTorque(new WheelMotion { Position = 0.5 }, 10), 0.0, 1e-9);
+    var nc = engine.NativeConditions;
+    Check("native: the spring is a block, coeff 0.5 = 64 both sides",
+        nc[0] is { RightCoeff: 64, LeftCoeff: 64, RightSat: 127, LeftSat: 127 } && nc[1] is null, $"{nc[0]}");
+    engine.NativeConditionsActive = false;
+    Near("PC conditions again: spring torque -0.25", engine.ComputeTorque(new WheelMotion { Position = 0.5 }, 20), -0.25, 1e-9);
+
+    // BridgeDamping not set: the engine falls back to the default.
+    Check("BridgeDamping defaults to automatic (null)", new FfbConfig().BridgeDamping is null, "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Sign chain: steering up -> damper pushes the other way");
+{
+    // PROTOCOL.md 4.0: +MM turns the rim right, steering + [x360tw]; the
+    // bridge assumes raw steering rises when the rim turns right.
+    var report = new WheelReport { Steering = 1000 };
+    Check("raw steering positive is position positive", report.SteeringNormalized > 0, "");
+    var engine = new FfbEngine(new FfbConfig { BridgeDamping = 0.5, MaxSlewPerSecond = 0 });
+    double torque = 0;
+    for (double t = 0; t <= 200; t += 10)
+        torque = engine.ComputeTorque(new WheelMotion { Position = 0.1, Velocity = 2.0 }, t);   // steering rising
+    sbyte mm = EffectForceOutput.ToMagnitude(new ForceMapper(new FfbConfig()).Shape(torque));
+    Check("steering rising -> negative magnitude (pushes back toward steering -)", mm < 0, $"mm {mm}");
+    Check("InvertForce does not flip the bridge damper",
+        Math.Sign(new FfbEngine(new FfbConfig { BridgeDamping = 0.5, MaxSlewPerSecond = 0, InvertForce = true })
+            .ComputeTorque(new WheelMotion { Velocity = 2.0 }, 0)) < 0, "");
 }
 
 Console.WriteLine();

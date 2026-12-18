@@ -59,10 +59,14 @@ and streams the engine's signed torque into it. Rumble (`FfbEngine.Rumble`,
 `InvertForce: true` is right for AC EVO; it flips only open-loop effects,
 never conditions, which the engine computes in the wheel's own frame. With
 no damping of its own, the wheel went into a limit cycle under EVO's strong
-centring force (steer ±0.24, force ∓1). Two settings counter it:
-`Ffb.BridgeDamping` (0.15 by default; torque = −k × velocity, low-passed at
-12 Hz, kept out of the texture) and `Ffb.MaxSlewPerSecond` (8). Both still
-need checking on hardware. Restarting the bridge under a running game can
+centring force (steer ±0.24, force ∓1, about 5 Hz). A PC-side damper
+(`Ffb.BridgeDamping`) cannot fix that: it acts through the whole radio and
+game loop, and at 0.55 it made the rim oscillate on its own. The fix is
+`Ffb.WheelDamper` (0.3), a damper effect the wheel plays itself (index 2,
+create type `09`, condition block `04`). `Ffb.NativeConditions` plays the
+game's own conditions on the wheel at indexes 3–6. `BridgeDamping` is unset
+by default, so 0 while the wheel damps. Both are unverified on hardware.
+`torque` prints a sign check. Restarting the bridge under a running game can
 leave the wheel silent (PROTOCOL.md 2.1.2). The mitigations are a spaced
 exit sequence, clean exit on window close, and `SilentWheelRecovery`'s
 gentle re-init. XInput can only rumble.

@@ -8,8 +8,10 @@
     whether HidHide is present, and whether ViGEmBus (for the optional virtual
     Xbox 360 controller) is installed, then prints what to do next.
 
-    It changes nothing, with one exception: if ViGEmBus is missing it offers to
-    install it with winget, and only does so if you answer "y".
+    It changes nothing without asking. Two offers, each only acted on if you
+    answer "y": configure vJoy device 1 for the bridge (vJoyConfig, adds the
+    RX/RY axes used for the handbrake and clutch), and install ViGEmBus with
+    winget if it is missing.
 
 .PARAMETER Raw
     Also report on raw (WinUSB) mode, which is needed to send force commands
@@ -160,11 +162,49 @@ if ($vjoyDll) {
 }
 
 Write-Host ''
-Write-Host '  Device 1 must be configured in vJoyConf with:' -ForegroundColor Gray
-Write-Host '    - axes X, Y and Z enabled' -ForegroundColor Gray
-Write-Host '    - at least 15 buttons' -ForegroundColor Gray
-Write-Host '    - one POV hat (4-direction discrete)' -ForegroundColor Gray
-Write-Host '    - "Enable Effects" ticked, or no force will reach the wheel' -ForegroundColor Gray
+Write-Host '  Device 1 must be configured with:' -ForegroundColor Gray
+Write-Host '    - axes X, Y, Z (steering, pedals) and RX, RY (buttons as axes:' -ForegroundColor Gray
+Write-Host '      B is the handbrake on RX by default, RY is free for a clutch)' -ForegroundColor Gray
+Write-Host '    - 16 buttons, one POV hat' -ForegroundColor Gray
+Write-Host '    - all force feedback effects enabled, or no force will reach the wheel' -ForegroundColor Gray
+
+# The one command that sets all of that up. -f deletes and recreates device 1,
+# so it is only run when asked, from an elevated prompt.
+$vjoyConfigArgs = @('1', '-f', '-a', 'x', 'y', 'z', 'rx', 'ry', '-b', '16', '-p', '1', '-e', 'all')
+$vjoyConfigLine = 'vJoyConfig ' + ($vjoyConfigArgs -join ' ')
+$vjoyConfigExe = @(
+    "$env:ProgramFiles\vJoy\x64\vJoyConfig.exe",
+    "${env:ProgramFiles(x86)}\vJoy\x64\vJoyConfig.exe"
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+Write-Host ''
+Write-Step "To configure it in one go (elevated prompt, in the vJoy x64 folder):"
+Write-Step "  $vjoyConfigLine"
+
+if ($vjoyDevice -and $vjoyConfigExe -and -not $NoInstallPrompt -and [Environment]::UserInteractive) {
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+        ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $isAdmin) {
+        Write-Step 'Run this script from an elevated PowerShell to have it do that for you.'
+    } else {
+        Write-Host ''
+        Write-Host '  This recreates vJoy device 1 (close games and the bridge first; games keep' -ForegroundColor Gray
+        Write-Host '  seeing the same device, but re-check their bindings afterwards).' -ForegroundColor Gray
+        $answer = Read-Host "  Configure vJoy device 1 now ($vjoyConfigLine)? [y/N]"
+        if ($answer -match '^(y|yes)$') {
+            & $vjoyConfigExe @vjoyConfigArgs
+            if ($LASTEXITCODE -eq 0) {
+                Write-Good 'vJoy device 1 configured. Check with: WheelBridge info'
+            } else {
+                Write-Bad "vJoyConfig exited with code $LASTEXITCODE. Run the line above by hand, or use vJoyConf."
+            }
+        } else {
+            Write-Step 'Left as it is.'
+        }
+    }
+} elseif ($vjoyDevice -and -not $vjoyConfigExe) {
+    Write-Step 'vJoyConfig.exe was not found in Program Files\vJoy\x64; use vJoyConf instead.'
+}
 
 # ---------------------------------------------------------------------------
 

@@ -226,7 +226,9 @@ The settings that matter most:
 | `Ffb.MinForcePercent` | `0` | Raise if small forces do nothing — the motor has stiction to overcome. |
 | `Ffb.OutputMode` | `Bidirectional` | How torque maps onto the output channels. |
 | `Ffb.IdleSpringGain` | `0` | Synthetic centring when no game effect is playing. |
-| `Ffb.BridgeDamping` | `0.15` | The bridge's own damper, added to the game's force: torque = −value × steering speed (1.0 = centre to full lock in a second). Stops a strong centring force swinging the wheel lock to lock. Raise to 0.25–0.4 if it still oscillates, lower if the wheel feels heavy. 0 = off. Never fed into the rumble texture. |
+| `Ffb.WheelDamper` | `0.3` | Raw mode: a damper effect played by the wheel itself, all session (0–1, 0 = off). No loop delay, so it can calm the hands-off oscillation where a PC-side damper cannot. The wheel's damper is weak, so 0.5–1.0 may be needed. Try it on the bench with `WheelBridge damper 0.5`. |
+| `Ffb.NativeConditions` | `true` | Raw mode: the game's own spring, damper, inertia and friction effects are played by the wheel instead of being computed on the PC. |
+| `Ffb.BridgeDamping` | not set | The PC-side damper: torque = −value × steering speed (1.0 = centre to full lock in a second). Not set: 0 while `WheelDamper` runs on the wheel, else 0.15. It acts through the whole input → game → output loop, so a high value (0.5 and up) can itself oscillate. The `run` header's `Damping:` line shows what is in use. Never fed into the rumble texture. |
 | `Ffb.MaxSlewPerSecond` | `8` | Fastest the output may change, in full scale per second: a full −1 → +1 reversal takes 250 ms, a kerb strike (0.8) 100 ms. 0 = off. |
 | `Ffb.RawForceMode` | `Effect` | Raw mode: `Effect` drives the steering motor (real force feedback); `RumblePacket` sends `RawForcePacket` instead. |
 | `Ffb.WheelDeviceGain` | `127` (`0x7F`) | The wheel's own device gain, sent on connect. Clamped to 64–127. |
@@ -498,11 +500,17 @@ console is stuck, lines are dropped and counted instead.
 
 **The wheel swings from lock to lock on a straight.** The game's centring
 force is strong and the wheel has no damping of its own, so each correction
-overshoots: the status line shows steer and force flipping sign every sample.
-`Ffb.BridgeDamping` (default 0.15) and `Ffb.MaxSlewPerSecond` (default 8) are
-there for this. Raise `BridgeDamping` in steps of 0.1. Keep
-`Ffb.OverallGain` at 1.0 and `Ffb.MinForcePercent` at 0 while tuning: both
-raise the loop gain and made it worse on hardware.
+overshoots. The status line shows steer and force flipping sign every sample,
+about 5 Hz on hardware. The loop runs game → vJoy → bridge → radio → wheel and
+back, so anything the PC adds arrives late.
+
+- **The fix is damping on the wheel itself:** `Ffb.WheelDamper` (default
+  0.3). Feel it first with `WheelBridge damper 0.5` and `WheelBridge damper 1`
+  (no game), then raise `WheelDamper` until the hands-off swing dies out.
+- **Leave `Ffb.BridgeDamping` unset** (it is 0 while the wheel damps). At
+  0.5 and above it made the rim oscillate on its own.
+- **Keep `Ffb.OverallGain` at 1.0 and `Ffb.MinForcePercent` at 0** until it
+  is stable. Both raise the loop gain.
 
 **Assetto Corsa EVO ignores the wheel's buttons on its binding screen.** The
 axes work, and Windows sees the buttons (`joy.cpl`, or winmm `joyGetPosEx` on
@@ -522,6 +530,10 @@ and keep steering and pedals on vJoy.
 **A button acts twice in a game.** The game is reading both vJoy and the
 virtual controller. Rebind the action to one device, or hold Back+Start for
 1 s to switch the virtual controller off.
+
+**Check the force sign once:** `WheelBridge torque 24 1500` ends with a "Sign
+check" line. It must say OK: a positive magnitude moves the steering value up.
+The PC-side damper and spring rely on it.
 
 **Small forces do nothing.** Raise `Ffb.MinForcePercent` to 10–20. The motor
 needs a minimum drive to move at all. That step around zero also makes an

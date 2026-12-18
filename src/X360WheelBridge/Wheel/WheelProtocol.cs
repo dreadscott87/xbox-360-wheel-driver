@@ -26,6 +26,12 @@ public static class WheelProtocol
     public const byte ReportFree = 0x0C;
 
     public const byte EffectTypeConstant = 0x01;
+    // Condition effect types, played by the wheel itself from its own
+    // position and speed [x360tw] [nixxou]. All take the condition block (04).
+    public const byte EffectTypeSpring = 0x08;
+    public const byte EffectTypeDamper = 0x09;
+    public const byte EffectTypeInertia = 0x0A;
+    public const byte EffectTypeFriction = 0x0B;
 
     // Device control / gain, header-only: 00 00 0B xx.
     public const byte ControlDisableMotors = 0x02;
@@ -58,6 +64,34 @@ public static class WheelProtocol
     /// </summary>
     public static byte[] CreateConstant(byte index, byte duration, byte gain = 0xFF) =>
         Ffb(ReportCreate, index, 0x05, EffectTypeConstant, duration, gain, 0x00, 0x01);
+
+    /// <summary>
+    /// Create a condition effect (spring 08, damper 09, inertia 0A, friction
+    /// 0B): 02 idx 05 type duration gain 00 01, the same layout as the
+    /// constant force [x360tw] [nixxou]. It needs the condition block (04)
+    /// and then a start; no envelope.
+    /// </summary>
+    public static byte[] CreateCondition(byte index, byte type, byte duration = 0xFF, byte gain = 0xFF)
+    {
+        if (type is < EffectTypeSpring or > EffectTypeFriction)
+            throw new ArgumentOutOfRangeException(nameof(type), "condition types are 08-0B");
+        return Ffb(ReportCreate, index, 0x05, type, duration, gain, 0x00, 0x01);
+    }
+
+    /// <summary>
+    /// Condition parameters: 04 idx CP PC NC PS NS DB, the patent's order
+    /// [x360tw]; named centre, right coefficient, left coefficient, right
+    /// saturation, left saturation, dead band by [nixxou]. Signed bytes, 7F
+    /// = full; a positive coefficient resists (a spring pulls back to the
+    /// centre, a damper opposes motion), a negative one assists.
+    /// </summary>
+    public static byte[] Condition(byte index, in ConditionBlock c) =>
+        Ffb(ReportCondition, index,
+            unchecked((byte)c.Center), unchecked((byte)c.RightCoeff), unchecked((byte)c.LeftCoeff),
+            unchecked((byte)c.RightSat), unchecked((byte)c.LeftSat), unchecked((byte)c.Deadband));
+
+    /// <summary>-1..1 to a signed byte, -127..127.</summary>
+    public static sbyte ToSigned(double value) => (sbyte)Math.Round(Math.Clamp(value, -1.0, 1.0) * 127.0);
 
     /// <summary>Constant force magnitude, signed: positive turns the rim right.</summary>
     public static byte[] ConstantParams(byte index, sbyte magnitude) =>
@@ -219,4 +253,29 @@ public static class WheelProtocol
         if ((s & 0x08) != 0) parts.Add("effect pool FULL");
         return string.Join(", ", parts);
     }
+}
+
+/// <summary>
+/// The six bytes of a condition block (<see cref="WheelProtocol.Condition"/>),
+/// each -127..127. Right = the positive steering side.
+/// </summary>
+public readonly record struct ConditionBlock(
+    sbyte Center, sbyte RightCoeff, sbyte LeftCoeff, sbyte RightSat, sbyte LeftSat, sbyte Deadband)
+{
+    /// <summary>The same coefficient both sides, full saturation, no offset or dead band.</summary>
+    public static ConditionBlock Symmetric(double coefficient)
+    {
+        sbyte c = WheelProtocol.ToSigned(coefficient);
+        return new ConditionBlock(0, c, c, 127, 127, 0);
+    }
+
+    /// <summary>From fractions: centre and coefficients -1..1, saturations and dead band 0..1.</summary>
+    public static ConditionBlock FromFractions(double center, double rightCoeff, double leftCoeff,
+        double rightSat, double leftSat, double deadband) =>
+        new(WheelProtocol.ToSigned(center), WheelProtocol.ToSigned(rightCoeff), WheelProtocol.ToSigned(leftCoeff),
+            WheelProtocol.ToSigned(Math.Max(0, rightSat)), WheelProtocol.ToSigned(Math.Max(0, leftSat)),
+            WheelProtocol.ToSigned(Math.Max(0, deadband)));
+
+    public override string ToString() =>
+        $"centre {Center}, coeff R {RightCoeff} / L {LeftCoeff}, sat R {RightSat} / L {LeftSat}, dead band {Deadband}";
 }

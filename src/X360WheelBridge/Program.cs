@@ -148,6 +148,21 @@ switch (command.ToLowerInvariant())
         return WithRawBackend(raw => FfbCommands.FfbTest(raw, force, ms, cancellation.Token));
     }
 
+    case "damper":
+    case "spring":
+    {
+        if (arguments.Count < 1 || !double.TryParse(arguments[0], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out double coef))
+        {
+            Console.Error.WriteLine($"Usage: WheelBridge {command.ToLowerInvariant()} <coefficient 0..1, or -127..127> [ms]");
+            return 1;
+        }
+        int ms = arguments.Count > 1 && int.TryParse(arguments[1], out int t) ? t : 10_000;
+        byte type = command.Equals("spring", StringComparison.OrdinalIgnoreCase)
+            ? WheelProtocol.EffectTypeSpring : WheelProtocol.EffectTypeDamper;
+        return WithRawBackend(raw => FfbCommands.Condition(raw, type, coef, ms, cancellation.Token));
+    }
+
     case "torque":
     {
         if (arguments.Count < 1 || !int.TryParse(arguments[0], out int mm))
@@ -298,6 +313,7 @@ int RunBridge()
                               (config.CombinedPedalsAxis.Equals("none", StringComparison.OrdinalIgnoreCase)
                                   ? "" : $", combined {config.CombinedPedalsAxis}") +
                               $"; buttons as axes: {runner.ButtonAxesDescription}");
+            Console.WriteLine($"Damping: {runner.DampingDescription}");
             foreach (string problem in runner.ButtonAxisProblems)
                 Console.WriteLine($"        Input.ButtonAxes: {problem}");
             if (backend is RawBackend { EffectOutput: not null })
@@ -413,6 +429,9 @@ void PrintUsage()
                              the same force output 'run' uses.
           ffbdemo            Raw mode: slow sine torque through the full 'run' force
                              path (config window, keepalive) - no vJoy needed.
+          damper <c> [ms]    Raw mode: a damper played by the wheel itself, coefficient
+                             0..1 (or -127..127), default 10 s. For the bench.
+          spring <c> [ms]    The same with an on-wheel centring spring.
 
         Options:
           --config <path>    Config file to use.

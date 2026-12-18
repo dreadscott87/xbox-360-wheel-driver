@@ -36,11 +36,65 @@ public sealed class EffectForceOutput
     private double _lastStartMs;
     private double _lastSetupMs = double.NegativeInfinity;
 
+    // On-wheel condition effects, played by the wheel from its own position
+    // and speed, so with no radio or game latency in the loop.
+    public const byte WheelDamperIndex = 2;
+    public const byte NativeSpringIndex = 3;
+    public const byte NativeDamperIndex = 4;
+    public const byte NativeInertiaIndex = 5;
+    public const byte NativeFrictionIndex = 6;
+    private const int MinConditionUpdateMs = 20;
+
+    private sealed class ConditionSlot
+    {
+        public ConditionSlot(byte index, byte type) { Index = index; Type = type; }
+        public readonly byte Index;
+        public readonly byte Type;
+        public ConditionBlock? Desired;
+        public ConditionBlock? Sent;
+        public bool Created;
+        public bool Playing;
+        public double LastStartMs;
+        public double LastBlockMs = double.NegativeInfinity;
+    }
+
+    private readonly ConditionSlot _wheelDamper = new(WheelDamperIndex, WheelProtocol.EffectTypeDamper);
+    private readonly ConditionSlot[] _native =
+    {
+        new(NativeSpringIndex, WheelProtocol.EffectTypeSpring),
+        new(NativeDamperIndex, WheelProtocol.EffectTypeDamper),
+        new(NativeInertiaIndex, WheelProtocol.EffectTypeInertia),
+        new(NativeFrictionIndex, WheelProtocol.EffectTypeFriction),
+    };
+    private IEnumerable<ConditionSlot> Slots => _native.Prepend(_wheelDamper);
+
     public EffectForceOutput(Action<byte[]> send, FfbConfig config)
     {
         _send = send;
         _config = config;
+        if (config.WheelDamper > 0)
+            _wheelDamper.Desired = ConditionBlock.Symmetric(config.WheelDamper);
     }
+
+    /// <summary>The bridge's own on-wheel damper (Ffb.WheelDamper), or null when off.</summary>
+    public ConditionBlock? WheelDamperBlock => _wheelDamper.Desired;
+
+    /// <summary>
+    /// The game's condition effects to play on the wheel (Ffb.NativeConditions):
+    /// spring, damper, inertia, friction, each null when none is playing. Run
+    /// loop thread, before <see cref="Update"/>.
+    /// </summary>
+    public void SetNativeConditions(ConditionBlock? spring, ConditionBlock? damper,
+        ConditionBlock? inertia, ConditionBlock? friction)
+    {
+        _native[0].Desired = spring;
+        _native[1].Desired = damper;
+        _native[2].Desired = inertia;
+        _native[3].Desired = friction;
+    }
+
+    /// <summary>Condition effects playing on the wheel now, for the status line.</summary>
+    public int ConditionsPlaying => Slots.Count(c => c.Playing);
 
     /// <summary>True once the effect has been created and started on this connection.</summary>
     public bool IsActive => _active;
@@ -105,12 +159,66 @@ public sealed class EffectForceOutput
             _lastUpdateMs = now;
             Updates++;
         }
+
+        foreach (var slot in Slots)
+            Service(slot, now);
+    }
+
+    /// <summary>
+    /// Brings one condition effect to its desired state: created, block
+    /// sent (on change, at most every 20 ms), started, restarted every
+    /// <see cref="KeepaliveMs"/> like the constant (finite duration FF, so a
+    /// dead bridge leaves nothing running), or stopped when no longer wanted.
+    /// </summary>
+    private void Service(ConditionSlot slot, double now)
+    {
+        if (slot.Desired is not { } want)
+        {
+            if (slot.Playing)
+            {
+                _send(WheelProtocol.Stop(slot.Index));
+                slot.Playing = false;
+            }
+            return;
+        }
+
+        if (!slot.Created)
+        {
+            _send(WheelProtocol.CreateCondition(slot.Index, slot.Type, Duration));
+            slot.Created = true;
+            slot.Sent = null;
+        }
+        if (slot.Sent != want && (slot.Sent is null || now - slot.LastBlockMs >= MinConditionUpdateMs))
+        {
+            _send(WheelProtocol.Condition(slot.Index, want));
+            slot.Sent = want;
+            slot.LastBlockMs = now;
+        }
+        if (!slot.Playing)
+        {
+            _send(WheelProtocol.Start(slot.Index));
+            slot.Playing = true;
+            slot.LastStartMs = now;
+        }
+        else if (now - slot.LastStartMs >= KeepaliveMs)
+        {
+            _send(WheelProtocol.Stop(slot.Index));
+            _send(WheelProtocol.Start(slot.Index));
+            slot.LastStartMs = now;
+        }
     }
 
     private void Setup(sbyte magnitude, double now)
     {
         _lastSetupMs = now;
         _needsSetup = false;
+        // The reset below clears the wheel's effect memory: every condition
+        // effect is created again on the next update.
+        foreach (var slot in Slots)
+        {
+            slot.Created = slot.Playing = false;
+            slot.Sent = null;
+        }
 
         // Reset clears effect memory and re-enables the motors - and turns the
         // autocentre back on, so the autocentre choice comes after it.
@@ -172,6 +280,14 @@ public sealed class EffectForceOutput
             return;
         Step(WheelProtocol.ConstantParams(Index, 0));
         Step(WheelProtocol.Stop(Index));
+        foreach (var slot in Slots.Where(c => c.Created))
+        {
+            if (slot.Playing)
+                Step(WheelProtocol.Stop(slot.Index));
+            Step(WheelProtocol.Free(slot.Index));
+            slot.Created = slot.Playing = false;
+            slot.Sent = null;
+        }
         Step(WheelProtocol.Free(Index));
         Step(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn));
         Step(WheelProtocol.RumbleOff());

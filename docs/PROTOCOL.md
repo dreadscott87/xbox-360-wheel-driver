@@ -456,6 +456,31 @@ Effect operation `0B AA xx I1 I2 I3 …`: 2-bit actions in `AA` for up to three
 effect indices; action 2 (`08` for the first) is start, action 1 (`04`) stop
 **[x360tw]**.
 
+Condition effects in detail:
+
+- **Create:** `02 ii 05 tt FF FF 00 01`, with `tt` = `08` spring, `09`
+  damper, `0A` inertia, `0B` friction. This is the constant force's layout
+  **[x360tw] [nixxou]**. No envelope is needed: create, the condition block,
+  then start **[x360tw]**.
+- **Condition block:** `04 ii CP PC NC PS NS DB`, all signed bytes with `7F`
+  as full scale **[nixxou]**.
+  - nixxou names the fields centre, right coefficient, left coefficient,
+    right saturation, left saturation, dead band. It fills them from
+    DirectInput's positive/negative coefficient and saturation, each
+    −1..1 × 127.
+  - With the rim left of centre, only the left pair (`NC`/`NS`) pulled it
+    back. A positive coefficient resists, and `FF` (−1) let the rim fall.
+    A positive centre offset moves the spring's centre to the right
+    **[x360tw]**.
+- **Strength:** the spring at `20`–`7F` held a weighted rim completely. The
+  damper only slowed a falling rim, from 1.07–1.21 s to 1.31–1.60 s at
+  coefficients `20`–`7F` **[x360tw]**. So the wheel's damper is weak even at
+  full scale.
+- **Several effects play at once:** a constant force at index 1 and a spring
+  at index 2 load together **[x360tw]**. x360wheel-ffb plays the game's
+  conditions alongside its constant force, each refreshed every 2 s
+  **[nixxou]**.
+
 #### 4.0.5 Acknowledgements (IN)
 
 Effect-channel packets with `kk` = `02`–`05`, `07`–`09`, `0B`, `0C` are answered
@@ -534,11 +559,48 @@ the wheel dropped after "command byte 0x04", which was really the reset from
   `Ffb.ResendIntervalMs` while non-zero), at most one every 8 ms. Every 2 s a
   stop and start restarts the finite duration (as x360wheel-ffb does), so a
   crashed bridge lets go within seconds.
-- **On exit:** `08 01 00`, stop, `0B 03`, free, `0B 20` autocentre on, rumble off.
+- **On exit**, 20 ms apart: `08 01 00`, stop 1, then stop and free of each
+  condition effect, free 1, `0B 20` autocentre on, rumble off.
+- **On-wheel damper (`Ffb.WheelDamper`, default 0.3):** a damper is created at
+  index 2 on the tick after setup, with a symmetric block (coefficient
+  round(0.3 × 127) = `26`, saturations `7F`). It is started, restarted every
+  2 s like the constant, and re-created after any reconnect or setup
+  **[unverified on hardware]**.
+- **Game conditions (`Ffb.NativeConditions`, default on):** playing spring,
+  damper, inertia and friction effects from vJoy go to indexes 3–6, one per
+  type. They are summed as x360wheel-ffb does: coefficients add, saturations
+  take the largest. A block is sent on change, at most every 20 ms. The
+  effect is stopped when the game stops it, and the PC adds no torque for it
+  **[unverified on hardware]**.
 - A `9S` ACK with `S` = 4 or 5 triggers a fresh setup, at most once every 5 s.
 
 `MM` = round(torque × 127), where torque is `FfbEngine.ComputeTorque` passed
 through the `ForceMapper` window. +MM turns the rim right **[hw]**.
+
+**Sign chain of the PC-side damper:**
+
+- **The chain in code.** Raw steering rising gives a positive
+  `WheelMotion.Velocity`, which gives a negative bridge-damper torque. That
+  becomes a negative `MM`, which pushes toward steering −. So the damper
+  opposes motion, provided that +MM moves the raw steering value up.
+- **What supports that.** It is stated for this wheel by **[x360tw]**
+  ("positive turns the rim right (steering +)"). Locally only "+MM = rim
+  right" is **[hw]**. `WheelBridge torque 24 1500` now prints a sign check
+  that settles it.
+- **InvertForce.** AC EVO needing `InvertForce` is DirectInput's convention:
+  x360wheel-ffb notes that a negative DirectInput force means right, and
+  inverts by default **[nixxou]**. It says nothing about the steering sign.
+- **Hardware result [hw].** With no game and `BridgeDamping` 0.55, a flick
+  kept the rim oscillating on its own. The dump showed the output torque
+  with the wheel's motion 168 times and against it 153 times. A sign error
+  would be lopsided, nearly always with the motion. An even split is what a
+  delayed damper looks like.
+- **The delay.** Input report over the radio, the 100 Hz force tick, the
+  velocity smoothing and the 12 Hz filter, the slew limit, the 8 ms update
+  limit, then the output over the radio. Together that is tens of
+  milliseconds. At about 5 Hz that is a large part of a quarter period, and
+  a high-gain velocity feedback that late pumps energy in. The on-wheel
+  damper has no such loop.
 
 ### 4.1 What a console game could actually send
 

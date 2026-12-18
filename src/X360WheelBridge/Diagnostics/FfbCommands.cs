@@ -198,8 +198,94 @@ public static class FfbCommands
         raw.TryRead(out var end);
         Console.WriteLine($"Steering moved {end.SteeringNormalized - start.SteeringNormalized:+0.000;-0.000} " +
                           $"(setups {effect.Setups}, updates {effect.Updates}, rejections {effect.Rejections}).");
+        Console.WriteLine(SignVerdict(mm, end.SteeringNormalized - start.SteeringNormalized));
         Console.WriteLine("Releasing: stop, free, autocentre on.");
         return 0;
+    }
+
+    /// <summary>
+    /// WheelBridge damper|spring &lt;coef&gt; [ms]: one condition effect played
+    /// by the wheel itself, to feel on the bench before a game. The
+    /// coefficient is -1..1 (or a raw byte -127..127); positive resists.
+    /// Reset, gain, autocentre off, create at index 2, condition block,
+    /// start, restarted every 2 s (duration FF), then stop, free and
+    /// autocentre on.
+    /// </summary>
+    public static int Condition(RawBackend raw, byte type, double coefficient, int ms, CancellationToken token)
+    {
+        const byte index = EffectForceOutput.WheelDamperIndex;
+        if (Math.Abs(coefficient) > 1.0)
+            coefficient /= 127.0;
+        var block = ConditionBlock.Symmetric(coefficient);
+        ms = Math.Clamp(ms, 500, 120_000);
+        string name = type == WheelProtocol.EffectTypeSpring ? "spring" : type == WheelProtocol.EffectTypeDamper ? "damper"
+            : type == WheelProtocol.EffectTypeInertia ? "inertia" : "friction";
+
+        Console.WriteLine($"On-wheel {name}: {block}, for {ms} ms. The autocentre is off meanwhile.");
+        Console.WriteLine(type == WheelProtocol.EffectTypeSpring
+            ? "Turn the rim off centre: it should pull back, harder with a bigger coefficient."
+            : "Flick or turn the rim: it should feel heavier the faster it moves, and stop when let go.");
+        Console.WriteLine("AC adapter in. Ctrl+C stops it.");
+
+        void Send(byte[] p, int gapMs = 10)
+        {
+            raw.SendRawPacket(p);
+            PrintSent(raw, p);
+            Thread.Sleep(gapMs);
+        }
+
+        using var log = new InPacketLog(raw);
+        Send(WheelProtocol.DeviceControl(WheelProtocol.ControlReset), 50);
+        Send(WheelProtocol.DeviceControl(WheelProtocol.GainFull));
+        Send(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOff));
+        Send(WheelProtocol.CreateCondition(index, type));
+        Send(WheelProtocol.Condition(index, block));
+        Send(WheelProtocol.Start(index));
+        log.PrintPending();
+
+        var clock = Stopwatch.StartNew();
+        long nextRestart = 2000, nextTrace = 0;
+        while (clock.ElapsedMilliseconds < ms && !token.IsCancellationRequested)
+        {
+            if (clock.ElapsedMilliseconds >= nextRestart)
+            {
+                raw.SendRawPacket(WheelProtocol.Stop(index));
+                raw.SendRawPacket(WheelProtocol.Start(index));
+                nextRestart += 2000;
+            }
+            if (clock.ElapsedMilliseconds >= nextTrace)
+            {
+                raw.TryRead(out var r);
+                Console.WriteLine($"  {clock.ElapsedMilliseconds,6} ms  steering {r.SteeringNormalized:+0.000;-0.000}");
+                log.PrintPending();
+                nextTrace += 500;
+            }
+            Thread.Sleep(10);
+        }
+
+        Console.WriteLine("Releasing: stop, free, autocentre on.");
+        Send(WheelProtocol.Stop(index), 20);
+        Send(WheelProtocol.Free(index), 20);
+        Send(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn), 20);
+        log.PrintFor(150, CancellationToken.None);
+        return 0;
+    }
+
+    /// <summary>
+    /// The bridge's sign convention, checked end to end on the hardware: a
+    /// positive magnitude must move the raw steering value up. The bridge
+    /// damper (-k x velocity), the idle spring and the PC-side conditions
+    /// all rely on it.
+    /// </summary>
+    internal static string SignVerdict(sbyte mm, double steeringMoved)
+    {
+        if (mm == 0 || Math.Abs(steeringMoved) < 0.05)
+            return "Sign check: inconclusive (the rim hardly moved; try 24 for 1500 ms with the autocentre off).";
+        bool same = Math.Sign(steeringMoved) == Math.Sign(mm);
+        return same
+            ? "Sign check: OK - a positive magnitude moves the steering value up, as the bridge assumes."
+            : "Sign check: OPPOSITE - a positive magnitude moved the steering value DOWN. The bridge damper and " +
+              "spring would push with the motion. Please report this.";
     }
 
     /// <summary>
