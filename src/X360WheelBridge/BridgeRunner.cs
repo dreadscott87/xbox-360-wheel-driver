@@ -39,6 +39,7 @@ public sealed class BridgeRunner : IDisposable
     private double _nextFfbMs;
     private long _frames;
     private readonly ButtonDebouncer _buttons;
+    private ushort _lastLoggedButtons;
     private readonly bool _rumbleTexture;
 
     // Optional virtual Xbox 360 controller (Pad.Mode), for game menus.
@@ -211,6 +212,12 @@ public sealed class BridgeRunner : IDisposable
 
         var debounced = report;
         debounced.Buttons = _buttons.Update(report.Buttons, nowMs);
+        if (_config.Verbose && debounced.Buttons != _lastLoggedButtons)
+        {
+            Console.WriteLine();
+            Console.WriteLine($"  buttons {debounced.Buttons:X4} (raw {report.Buttons:X4})");
+            _lastLoggedButtons = debounced.Buttons;
+        }
         FeedButtons(debounced);
         FeedPad(debounced, nowMs);
     }
