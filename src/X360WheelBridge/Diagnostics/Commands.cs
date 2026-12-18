@@ -148,6 +148,9 @@ public static class Commands
                     Console.Write($" {HidUsage.Name(usage)}");
             Console.WriteLine();
 
+            Console.WriteLine($"    Buttons as axes (Input.ButtonAxes): " +
+                              ButtonAxes.Describe(ButtonAxes.Resolve(config.Input.ButtonAxes, out _), config.Input.ButtonAxisRampMs));
+
             CheckRequested(config, id);
         }
         catch (DllNotFoundException)
@@ -177,6 +180,16 @@ public static class Commands
             else if (usage != 0 && !VJoy.GetVJDAxisExist(id, usage))
                 problems.Add($"the {name} axis {HidUsage.Name(usage)} is not enabled on device {id}");
         }
+
+        var buttonAxes = ButtonAxes.Resolve(config.Input.ButtonAxes, out var axisProblems);
+        foreach (var map in buttonAxes)
+        {
+            if (!VJoy.GetVJDAxisExist(id, map.Usage))
+                problems.Add($"Input.ButtonAxes {map}: axis {HidUsage.Name(map.Usage)} is not enabled on device {id} " +
+                             $"(vJoyConfig {id} -f -a x y z rx ry -b 16 -p 1 -e all)");
+        }
+        foreach (string p in axisProblems)
+            problems.Add($"Input.ButtonAxes: {p}");
 
         if (VJoy.GetVJDButtonNumber(id) < 15)
             problems.Add($"device {id} has fewer than 15 buttons; some wheel buttons will not be mapped");

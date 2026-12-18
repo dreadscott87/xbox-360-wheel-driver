@@ -881,5 +881,42 @@ Console.WriteLine("Virtual Xbox 360 controller mapping");
 }
 
 Console.WriteLine();
+Console.WriteLine("Buttons as axes (Input.ButtonAxes)");
+{
+    var defaults = ButtonAxes.Resolve(new InputConfig().ButtonAxes, out var p0);
+    Check("default: B drives RX (handbrake)", defaults.Count == 1 && defaults[0].Button == "B"
+        && defaults[0].Bits == 0x2000 && defaults[0].Usage == HidUsage.RX && p0.Count == 0, ButtonAxes.Describe(defaults, 0));
+
+    var clutch = ButtonAxes.Resolve(new Dictionary<string, string> { ["b"] = "Rx", ["X"] = "ry" }, out var p1);
+    Check("B -> Rx and X -> Ry, names case-insensitive", clutch.Count == 2 && p1.Count == 0
+        && clutch[1].Bits == 0x4000 && clutch[1].Usage == HidUsage.RY, ButtonAxes.Describe(clutch, 80));
+    ButtonAxes.Resolve(new Dictionary<string, string> { ["Turbo"] = "RX", ["A"] = "Q", ["B"] = "RZ", ["Y"] = "RZ" }, out var p2);
+    Check("bad button, bad axis and a shared axis are reported", p2.Count == 3, string.Join(" | ", p2));
+    Check("empty map: none", ButtonAxes.Resolve(new Dictionary<string, string>(), out _).Count == 0, "");
+
+    var instant = new ButtonAxisRamp(0);
+    Near("instant: released is min", instant.Update(false, 0), 0.0, 1e-12);
+    Near("instant: held is max", instant.Update(true, 4), 1.0, 1e-12);
+    Near("instant: still held", instant.Update(true, 500), 1.0, 1e-12);
+    Near("instant: released goes straight back to min", instant.Update(false, 504), 0.0, 1e-12);
+
+    var soft = new ButtonAxisRamp(80);
+    soft.Update(false, 0);
+    soft.Update(true, 0);
+    Near("ramp 80 ms: 40 ms in, half way", soft.Update(true, 40), 0.5, 1e-9);
+    Near("ramp 80 ms: full at 80 ms", soft.Update(true, 80), 1.0, 1e-9);
+    Near("ramp 80 ms: stays full", soft.Update(true, 200), 1.0, 1e-9);
+    Near("ramp 80 ms: 20 ms after release", soft.Update(false, 220), 0.75, 1e-9);
+    Near("ramp 80 ms: back at rest", soft.Update(false, 300), 0.0, 1e-9);
+    soft.Update(true, 300);
+    soft.Update(true, 340);
+    soft.Reset();
+    Near("reset (wheel gone): straight to rest", soft.Value, 0.0, 1e-12);
+
+    Check("axis value: rest is the axis minimum, full is the maximum",
+        AxisShaping.ToAxisUnipolar(0.0, 1, 32768) == 1 && AxisShaping.ToAxisUnipolar(1.0, 1, 32768) == 32768, "");
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

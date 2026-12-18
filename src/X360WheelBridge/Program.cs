@@ -296,7 +296,10 @@ int RunBridge()
             Console.WriteLine($"Axes:   steering {config.SteeringAxis}, throttle {config.ThrottleAxis}, " +
                               $"brake {config.BrakeAxis}" +
                               (config.CombinedPedalsAxis.Equals("none", StringComparison.OrdinalIgnoreCase)
-                                  ? "" : $", combined {config.CombinedPedalsAxis}"));
+                                  ? "" : $", combined {config.CombinedPedalsAxis}") +
+                              $"; buttons as axes: {runner.ButtonAxesDescription}");
+            foreach (string problem in runner.ButtonAxisProblems)
+                Console.WriteLine($"        Input.ButtonAxes: {problem}");
             if (backend is RawBackend { EffectOutput: not null })
                 Console.WriteLine($"Force:  wheel force feedback motor (constant-force effect), device gain " +
                                   $"0x{config.Ffb.WheelDeviceGain:X2}, wheel autocentre " +

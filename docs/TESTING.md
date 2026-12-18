@@ -376,6 +376,10 @@ responds to and to widen the search in the right direction.
 
 ## Bisect: which command stops B, X and Y? (PROTOCOL.md 2.1.3)
 
+> Done on hardware. No single command, nor the full setup, reproduced it,
+> and the effect hypothesis is not supported (PROTOCOL.md 2.1.3). The steps
+> are kept here in case the symptom returns.
+
 Close `run` and anything else that has the receiver open; only one program
 can hold it. For each step below:
 

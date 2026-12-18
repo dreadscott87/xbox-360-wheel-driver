@@ -240,6 +240,8 @@ The settings that matter most:
 | `Ffb.RumbleHighFrequencyHz` | `40` | Texture at or above this goes to the small motor, below it to the big one. |
 | `Ffb.RumbleImpactMaxMs` | `200` | Constant/ramp effects this short or shorter count as impacts (big motor). 0 = off. |
 | `Ffb.RumbleFloorPercent` | `40` | Any rumble is lifted to at least this level: 25% alone is not felt on the wheel, 50% is. |
+| `Input.ButtonAxes` | `{"B": "RX"}` | Buttons that also drive a vJoy axis: full while held, rest when released. For handbrake and clutch bindings that only accept an axis. `{}` turns it off. |
+| `Input.ButtonAxisRampMs` | `0` | Travel time for a button-axis, rest to full and back. 0 = instant; 80 gives a softer pull. |
 | `Pad.Mode` | `MenuOnly` | Virtual Xbox 360 controller: `Off`, `MenuOnly` (buttons and D-pad only), `Full` (plus steering on the left stick and pedals on the triggers). Needs ViGEmBus. |
 | `Pad.Buttons` | not set | Which buttons the virtual controller carries: any of `A`, `B`, `X`, `Y`, `LB`, `RB`, `Back`, `Start`, `Guide`, `LS`, `RS`, `DPad`. Not set: `MenuOnly` carries `["A","B","Back","Start","DPad"]`, `Full` carries all. |
 | `Pad.ForwardRumble` | `false` | Pass rumble a game sends to the virtual controller on to the wheel's rumble motors. |
@@ -318,6 +320,34 @@ Receiver for Windows.
 
 `tools\wheel-setup.ps1 -Raw` prints this too, and reports which driver is
 currently bound.
+
+## Buttons as axes (handbrake, clutch)
+
+Some games accept only an axis for the handbrake or clutch. Assetto Corsa EVO
+is one, and the wheel has no spare axis. `Input.ButtonAxes` turns a button
+into an axis. While the button is held, the axis is at full; when it is
+released, the axis returns to rest. The default makes **B** a handbrake on
+vJoy's **RX** axis. For a clutch on X as well:
+
+```json
+"Input": { "ButtonAxes": { "B": "RX", "X": "RY" }, "ButtonAxisRampMs": 0 }
+```
+
+- The button is still sent as a button too, to vJoy and the virtual
+  controller. Bind the axis in the game.
+- `ButtonAxisRampMs` (for example 80) makes the pull gradual rather than
+  instant.
+- The axis must be enabled on the vJoy device. If it is not, `run` skips that
+  mapping and prints a hint. `info` checks it too. To add RX and RY:
+
+  ```
+  vJoyConfig 1 -f -a x y z rx ry -b 16 -p 1 -e all
+  ```
+
+  This is from an elevated prompt in the vJoy install folder, with 1 being
+  the vJoy device. It sets up axes X, Y, Z, RX and RY, 16 buttons, a POV
+  and all force feedback effects.
+- The `run` header's `Axes:` line shows the mappings in use.
 
 ## Game menus: the virtual Xbox 360 controller
 

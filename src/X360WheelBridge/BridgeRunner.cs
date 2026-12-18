@@ -25,6 +25,8 @@ public sealed class BridgeRunner : IDisposable
     private readonly uint _brakeAxis;
     private readonly uint _combinedAxis;
     private readonly Dictionary<uint, (int Min, int Max)> _axisRange = new();
+    private readonly List<(ButtonAxisMapping Map, ButtonAxisRamp Ramp)> _buttonAxes = new();
+    private readonly List<string> _buttonAxisProblems = new();
 
     private double _smoothedSteering;
     private double _lastPosition;
@@ -90,7 +92,37 @@ public sealed class BridgeRunner : IDisposable
                     "Enable it in vJoyConf, or point the config at an axis that exists.");
             _axisRange[usage] = (min, max);
         }
+
+        // Buttons as axes (Input.ButtonAxes). Never fatal: a missing axis
+        // only drops that mapping, with a hint, because the default (B on RX)
+        // applies to every config that does not say otherwise.
+        var mainAxes = new[] { _steeringAxis, _throttleAxis, _brakeAxis, _combinedAxis };
+        var resolved = ButtonAxes.Resolve(config.Input.ButtonAxes, out var problems);
+        foreach (var map in resolved)
+        {
+            if (Array.IndexOf(mainAxes, map.Usage) >= 0)
+            {
+                problems.Add($"{map}: {HidUsage.Name(map.Usage)} already carries steering or a pedal; skipped");
+                continue;
+            }
+            if (!_feeder.CheckAxis(map.Usage, out int min, out int max))
+            {
+                problems.Add($"{map}: vJoy device {_feeder.DeviceId} has no {HidUsage.Name(map.Usage)} axis; skipped. " +
+                             $"Add it with: vJoyConfig {_feeder.DeviceId} -f -a x y z rx ry -b 16 -p 1 -e all");
+                continue;
+            }
+            _axisRange[map.Usage] = (min, max);
+            _buttonAxes.Add((map, new ButtonAxisRamp(config.Input.ButtonAxisRampMs)));
+        }
+        _buttonAxisProblems.AddRange(problems);
     }
+
+    /// <summary>Button-axes in use, for the run header.</summary>
+    public string ButtonAxesDescription =>
+        ButtonAxes.Describe(_buttonAxes.Select(b => b.Map), _config.Input.ButtonAxisRampMs);
+
+    /// <summary>Input.ButtonAxes entries that were skipped, and why.</summary>
+    public IReadOnlyList<string> ButtonAxisProblems => _buttonAxisProblems;
 
     public FfbEngine Engine => _engine;
 
@@ -153,6 +185,12 @@ public sealed class BridgeRunner : IDisposable
                 // left the wheel with no force after any wheel drop-out until the
                 // game restarted. The wheel-side motor setup redoes itself.
                 _buttons.Reset();
+                // A handbrake must not stay pulled while the wheel is away.
+                foreach (var (map, ramp) in _buttonAxes)
+                {
+                    ramp.Reset();
+                    _feeder.SetAxis(map.Usage, _axisRange[map.Usage].Min);
+                }
                 SubmitPad(PadReport.Neutral);   // let go of everything while the wheel is away
                 _lastMotionMs = 0;
                 _lastVelocity = 0;
@@ -220,7 +258,18 @@ public sealed class BridgeRunner : IDisposable
             _lastLoggedButtons = debounced.Buttons;
         }
         FeedButtons(debounced);
+        FeedButtonAxes(debounced.Buttons, nowMs);
         FeedPad(debounced, nowMs);
+    }
+
+    private void FeedButtonAxes(ushort buttons, double nowMs)
+    {
+        foreach (var (map, ramp) in _buttonAxes)
+        {
+            double level = ramp.Update((buttons & map.Bits) != 0, nowMs);
+            var r = _axisRange[map.Usage];
+            _feeder.SetAxis(map.Usage, AxisShaping.ToAxisUnipolar(level, r.Min, r.Max));
+        }
     }
 
     /// <summary>

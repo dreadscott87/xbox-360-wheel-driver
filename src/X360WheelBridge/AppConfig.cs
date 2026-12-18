@@ -318,6 +318,18 @@ public sealed class InputConfig
     /// not a burst. Releases are reported this much later. 0 disables it.
     /// </summary>
     public int ButtonDebounceMs { get; set; } = 20;
+
+    /// <summary>
+    /// Buttons that also drive a vJoy axis: full while held, rest when
+    /// released. For games whose handbrake or clutch accepts only an axis
+    /// (Assetto Corsa EVO). Button names as in Pad.Buttons; axes X, Y, Z,
+    /// RX, RY, RZ, SL0, SL1. The button is still sent as a button too.
+    /// Default: B is a handbrake on RX. {} turns it off.
+    /// </summary>
+    public Dictionary<string, string> ButtonAxes { get; set; } = new() { ["B"] = "RX" };
+
+    /// <summary>Time for a button-axis to travel from rest to full and back. 0 = instant.</summary>
+    public int ButtonAxisRampMs { get; set; } = 0;
 }
 
 public sealed class AppConfig
@@ -477,6 +489,8 @@ public sealed class AppConfig
         Ffb.RumbleFloorPercent = Math.Clamp(Ffb.RumbleFloorPercent, 0.0, 100.0);
         Input ??= new InputConfig();
         Input.ButtonDebounceMs = Math.Clamp(Input.ButtonDebounceMs, 0, 250);
+        Input.ButtonAxisRampMs = Math.Clamp(Input.ButtonAxisRampMs, 0, 2000);
+        Input.ButtonAxes ??= new();
         Pad ??= new PadConfig();
         Pad.ToggleHoldMs = Math.Clamp(Pad.ToggleHoldMs, 200, 5000);
 
