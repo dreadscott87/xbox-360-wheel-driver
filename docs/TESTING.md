@@ -276,6 +276,9 @@ wheel (−127…127, + = right).
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
   shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
   and report whether it still bounces.
+- **presets**: `WheelBridge preset` lists them; `WheelBridge preset
+  more-fight`, restart `run`, compare with `preset baseline` and `light`.
+  Check the rest of `config.json` (e.g. `InvertForce`) was left alone.
 - **release defaults** (delete `config.json` or run `init` first): EVO at
   270°, FFB 70%, dynamic damping 50. Does it feel as good as the tuned
   config with no settings? Watch `p95 … gain …` settle over a few laps and

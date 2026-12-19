@@ -1739,7 +1739,7 @@ Console.WriteLine("Console mode: the game's |force| sets the spring strength");
     Check("release defaults: Console, base 0, gain 2.5, 300 ms, Effect x3, direct 0.3, auto-gain, autocentre kept",
         d.Mode == FfbMode.Console && d.ConsoleBase == 0 && d.ConsoleGain == 2.5 && d.ConsoleSmoothMs == 300
         && d.ConsoleSpringSource == ConsoleSpringSource.Effect && d.ConsoleSpringCount == 3 && d.ConsoleDirectGain == 0.3
-        && d.ConsoleAutoGain && d.KeepWheelAutocentreInUse && d.WheelDamperCount == 3 && d.WheelDamperInUse == 1.0 && d.WheelFriction == 1.0
+        && d.ConsoleAutoGain && d.KeepWheelAutocentreInUse && d.WheelDamperCount == 2 && d.WheelDamperInUse == 1.0 && d.WheelFriction == 0.15 && !d.ConsoleRumbleFromLoad
         && d.RumbleGain == 2.5 && d.RumbleTextureThreshold == 0.015 && d.RumbleFloorPercent == 40
         && d.MaxPacketsPerSecond == 125 && d.MaxInFlight == 0 && d.UpdateHz == 200 && d.ShiftKick && d.Impact, "");
     Check("autocentre not kept in Direct unless set", !new FfbConfig { Mode = FfbMode.Direct }.KeepWheelAutocentreInUse
@@ -2155,6 +2155,56 @@ Console.WriteLine("Console nudges: direct deadband, gain slew, centre lead; cent
     Check("... and is allowed with KeepWheelAutocentre false", fourOff.Ffb.ConsoleSpringCount == 4, $"{fourOff.Ffb.ConsoleSpringCount}");
     Check("4 springs: indexes 7, 11, 12, 13 within the slot cap", EffectForceOutput.SpringCount(fourOff.Ffb) == 4
         && EffectForceOutput.SlotsUsed(fourOff.Ffb) <= EffectForceOutput.MaxEffectSlots && EffectForceOutput.IsSpringIndex(13), EffectForceOutput.DescribeSlots(fourOff.Ffb));
+}
+
+Console.WriteLine();
+Console.WriteLine("Presets: baseline = code defaults, more-fight, light, merge");
+{
+    string dir = AppContext.BaseDirectory;
+    while (dir is not null && !Directory.Exists(Path.Combine(dir, "presets"))) dir = Path.GetDirectoryName(dir)!;
+    string P(string n) => File.ReadAllText(Path.Combine(dir!, "presets", n + ".json"));
+    var defaults = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(new AppConfig(), AppConfig.Options))!.AsObject();
+    var docOpts = new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip };
+    var baseline = System.Text.Json.Nodes.JsonNode.Parse(P("baseline"), documentOptions: docOpts)!.AsObject();
+    var diffs = new List<string>();
+    foreach (var (section, node) in baseline)
+        foreach (var (key, value) in node!.AsObject())
+        {
+            var d = defaults[section]![key];
+            bool same = d is not null && value is not null && (double.TryParse(d.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture, out double a)
+                && double.TryParse(value.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture, out double b) ? a == b : d.ToJsonString() == value.ToJsonString());
+            // KeepWheelAutocentre is unset by default but resolves to true in Console Effect.
+            if (key == "KeepWheelAutocentre") same = new FfbConfig().KeepWheelAutocentreInUse == value!.GetValue<bool>();
+            if (key == "BridgeDamping" || key == "WheelDamper") same = true;   // unset: 0 and 1.0 in Console raw (checked below)
+            if (!same) diffs.Add($"{section}.{key} preset {value?.ToJsonString()} default {d?.ToJsonString()}");
+        }
+    Check("baseline preset = the code defaults", diffs.Count == 0, string.Join("; ", diffs));
+    Check("baseline: WheelDamper unset is 1.0 in Console", new FfbConfig().WheelDamperInUse == 1.0, "");
+
+    var dflt = Presets.Load(Presets.Merge(null, P("baseline")));
+    var fight = Presets.Load(Presets.Merge(null, P("more-fight")));
+    var light = Presets.Load(Presets.Merge(null, P("light")));
+    Check("more-fight: lead 0.5, curve mix 0.4", fight.Ffb.ConsoleSpringCentreLead == 0.5 && fight.Input.SteerCurveMix == 0.4 && fight.Ffb.WheelFriction == 0.15, "");
+    Check("light: 2 springs, lead 0.2, friction 0.1", light.Ffb.ConsoleSpringCount == 2 && light.Ffb.ConsoleSpringCentreLead == 0.2 && light.Ffb.WheelFriction == 0.1
+        && light.Input.SteerCurveMix == 0.6, "");
+    Check("presets keep Console mode, Effect source", new[] { dflt, fight, light }.All(c => c.Ffb.Mode == FfbMode.Console && c.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect), "");
+
+    string user = "{ \"Backend\": \"Raw\", \"ffb\": { \"invertforce\": true, \"WheelFriction\": 0.9 }, \"Input\": { \"SteerCurveMix\": 0.1 } }";
+    var merged = Presets.Load(Presets.Merge(user, P("more-fight")));
+    Check("merge keeps the user's other settings (InvertForce, Backend)", merged.Ffb.InvertForce && merged.Backend == WheelBackendKind.Raw, "");
+    Check("merge overrides the preset's keys, case-insensitively", merged.Ffb.WheelFriction == 0.15 && merged.Input.SteerCurveMix == 0.4, "");
+    Check("merge does not duplicate a key spelt differently", !Presets.Merge(user, P("more-fight")).Contains("\"Ffb\""), "");
+    bool threw = false;
+    try { Presets.Merge(null, "{ \"Ffb\": { \"WheelFricton\": 1 } }"); } catch (InvalidDataException) { threw = true; }
+    Check("a misspelt preset key is refused", threw, "");
+
+    string tmp = Path.Combine(Path.GetTempPath(), "wb-preset-" + Guid.NewGuid().ToString("N"));
+    string cfgFile = Path.Combine(tmp, "config.json");
+    Directory.CreateDirectory(tmp);
+    File.WriteAllText(cfgFile, user);
+    Presets.Apply(cfgFile, P("light"), out string bak);
+    Check("apply writes the config and a .bak", File.ReadAllText(bak) == user && Presets.Load(File.ReadAllText(cfgFile)).Ffb.ConsoleSpringCount == 2, "");
+    try { Directory.Delete(tmp, true); } catch { }
 }
 
 Console.WriteLine();

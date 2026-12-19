@@ -198,6 +198,36 @@ switch (command.ToLowerInvariant())
         return WithRawBackend(raw => FfbCommands.Autocentre(raw, strength, ms, cancellation.Token, config.Ffb));
     }
 
+    case "preset":
+    case "presets":
+    {
+        if (arguments.Count < 1)
+        {
+            Console.WriteLine("Presets: " + string.Join(", ", Presets.Names()) + "   (WheelBridge preset <name or file.json>)");
+            return 0;
+        }
+        string? text = Presets.Find(arguments[0]);
+        if (text is null)
+        {
+            Console.Error.WriteLine($"No preset \"{arguments[0]}\". Presets: {string.Join(", ", Presets.Names())}.");
+            return 1;
+        }
+        string target = configOption ?? configPath;
+        try
+        {
+            int keys = Presets.Apply(target, text, out string backup);
+            Console.WriteLine($"Applied preset {arguments[0]} ({keys} settings) to {target}" +
+                              (backup.Length > 0 ? $"; the old file is {backup}." : "."));
+            Console.WriteLine("Restart the bridge (run) for it to take effect. Your other settings are unchanged.");
+            return 0;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Preset not applied: {ex.Message}");
+            return 1;
+        }
+    }
+
     case "centrecheck":
     case "centercheck":
     {
@@ -508,6 +538,8 @@ void PrintUsage()
           autocentre <s> [ms]
                              Raw mode: the wheel's own autocentre at strength 0..1
                              (device gain 40|n), default 10 s. For Console mode.
+          preset [name]      Apply a tuning preset (baseline, more-fight, light, or a
+                             .json file) to the config; no name lists them.
           centrecheck [c]    Raw mode, hands off: where the wheel's autocentre and the
                              bridge's spring each let the rim rest (pushed from each
                              side), and the Ffb.SpringCentreTrim that aligns them.

@@ -104,6 +104,11 @@ Against the nudges near centre: `ConsoleDirectDeadband` (0.08, soft knee;
 measured by `centrecheck`, and a 4th spring (index 13) only with the
 autocentre off. `ConsoleSpringCentreLead` (0.35, experimental) pushes toward
 centre from the rim alone, faded 0.03–0.08 and gated on |τ|.
+The code defaults are the tested baseline (d436fb8, "pretty amazing" in EVO;
+`InvertForce` stays per game, false). `presets/*.json` (baseline,
+more-fight, light; embedded in the exe) are applied by `WheelBridge preset
+<name>` (`Presets.cs`: merge into the config, unknown keys refused, `.bak`
+kept); a test checks `baseline.json` equals the code defaults.
 `Ffb.ShiftKick` (gear paddles LB/RB: rumble 200 for 60 ms + a 0.25 force
 pulse for 30 ms) and `Ffb.Impact` (|Δτ| > 0.25 in 30 ms: rumble 255 for 80 ms)
 live in `Ffb/KickEffects.cs`; their rumble edges are urgent in the scheduler.

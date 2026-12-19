@@ -239,7 +239,7 @@ public sealed class FfbConfig
     /// same block. If the wheel sums effects, the damping adds up past what
     /// one effect's coefficient 7F gives. Unverified on hardware.
     /// </summary>
-    public int WheelDamperCount { get; set; } = 3;
+    public int WheelDamperCount { get; set; } = 2;
 
     /// <summary>
     /// Console (sources Effect, DeviceGain): copies of the centring spring
@@ -265,7 +265,7 @@ public sealed class FfbConfig
     /// weight in the rim, alongside <see cref="WheelDamper"/>. 0..1; 0 turns
     /// it off. [x360tw] measured on-wheel friction as weak.
     /// </summary>
-    public double WheelFriction { get; set; } = 1.0;
+    public double WheelFriction { get; set; } = 0.15;
 
     /// <summary>
     /// Direct: the game's whole force goes through the constant effect (the
@@ -420,7 +420,7 @@ public sealed class FfbConfig
     public double ConsoleGainFloor { get; set; } = 0.35;
 
     /// <summary>Console: the small rumble motor also follows changes in the game's |force|.</summary>
-    public bool ConsoleRumbleFromLoad { get; set; } = true;
+    public bool ConsoleRumbleFromLoad { get; set; } = false;
 
     /// <summary>
     /// Hybrid Fit: the game's force must stay below HybridFadeBelow this long,
@@ -746,7 +746,7 @@ public sealed class AppConfig
 
     // ------------------------------------------------------------------
 
-    private static readonly JsonSerializerOptions Options = new()
+    internal static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
         ReadCommentHandling = JsonCommentHandling.Skip,

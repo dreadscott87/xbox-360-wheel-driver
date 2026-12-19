@@ -189,6 +189,8 @@ other wheel.
 | `WheelBridge exports` | Dump XInput's export table, including ordinal-only exports. |
 | `WheelBridge init` | Write a config file full of defaults. |
 | `WheelBridge monitor` | Show live input: steering, pedals, buttons. |
+| `WheelBridge preset [name]` | Apply a tuning preset (`baseline`, `more-fight`, `light`, or a `.json` file) to your config. Only the preset's settings change; the old file is kept as `config.json.bak`. No name lists them. See [Tuning](#tuning). |
+| `WheelBridge centrecheck [c]` | Raw, hands off: where the wheel's autocentre and the bridge's spring each let the rim rest, and the `Ffb.SpringCentreTrim` that aligns them. |
 | `WheelBridge torque <mm> [ms]` | Raw: hold a constant force of `mm` (−127…127, + = right) for `ms` (2000). |
 | `WheelBridge ffbdemo` | Raw: sine torque through the full force mapping. `--force N` (32), `--seconds S` (20), `--period P` (4). |
 | `WheelBridge ffbtest` | Raw: the scripted effect-protocol test, +N, −N, 0, with a steering trace. |
@@ -227,10 +229,10 @@ The settings that matter most:
 | `Ffb.OutputMode` | `Bidirectional` | How torque maps onto the output channels. |
 | `Ffb.IdleSpringGain` | `0` | Synthetic centring when no game effect is playing. |
 | `Ffb.WheelDamper` | not set | Not set: 1.0 in Console and Hybrid (it clearly helped on hardware), 0.3 in Direct. Raw mode: a damper effect played by the wheel itself, all session (0–1). |
-| `Ffb.WheelDamperCount` | `3` | 1–3 identical on-wheel dampers (indexes 2, 9, 10). If the wheel sums effects, damping adds up beyond one effect's 7F. Feel it with `WheelBridge damper 1 10000 3`. Unverified. |
+| `Ffb.WheelDamperCount` | `2` | 1–3 identical on-wheel dampers (indexes 2, 9, 10). If the wheel sums effects, damping adds up beyond one effect's 7F. Feel it with `WheelBridge damper 1 10000 3`. Unverified. |
 | `Ffb.ConsoleSpringCount` | `3` | Console (Effect and DeviceGain sources): 1–3 copies of the centring spring (7, 11, 12; a 4th at 13 only with `KeepWheelAutocentre` false, so stacking stays strong without a second centre), updated in the same tick; each copy's rate is divided by the count. The run header's `Slots:` line lists what is in use (at most 16). Unverified. |
 | `Ffb.NativeConditions` | `true` | Raw mode: the game's own spring, damper, inertia and friction effects are played by the wheel instead of being computed on the PC. |
-| `Ffb.WheelFriction` | `1.0` | Raw mode: a friction effect played by the wheel itself, all session, for weight in the rim (0–1, 0 = off). |
+| `Ffb.WheelFriction` | `0.15` | Raw mode: a friction effect played by the wheel itself, all session, for weight in the rim (0–1, 0 = off). |
 | `Ffb.Mode` | `Console` | `Console` (the default, raw mode): the game's force sets the strength of a centring spring the wheel plays itself, as the Xbox 360 seems to have done (see "Tested on"). Alternatives: `Direct`, the game's whole signed force through the constant effect (the most detail, but EVO's strong centring loops through the radio delay and wobbles); `Hybrid`, the game's centring fitted online and played as a spring, the rest as constant force (see "Hybrid force feedback" below). On the XInput backend there is no force motor, so neither applies. |
 | `Ffb.HybridStyle` | `Fit` | Hybrid: `Fit` fits the game's centring law online and plays it as a spring on the wheel. `Track` is **experimental and flawed** (see "Hybrid Track" below); don't use it for driving. |
 | `Ffb.SpringCentreSign` | `1` | Hybrid: sign of the on-wheel spring's centre byte against the steering (−1 mirrors it). Measure with `WheelBridge spring 0.3 6000 0.5`. |
@@ -262,7 +264,7 @@ The settings that matter most:
 | `Ffb.ConsoleDirectDeadband` | `0.08` | Console: the high-passed force passes only beyond this, out = sign(x) × max(0, \|x\| − deadband) × gain, with a soft knee (width deadband/2), so small physics jitter (the "nudges") is dropped and kerbs, snaps and impacts come through. 0 = everything. |
 | `Ffb.ConsoleDirectChangeOnly` | `false` | Console: use the force's change over the last 50 ms instead of the 3 Hz high-pass (through the same deadband): only sudden steps pass, each for about 50 ms. |
 | `Ffb.ConsoleSpringCentreLead` | `0.35` | Console, **experimental**: active self-aligning "fight back" on turn-in. A constant push toward centre, −sign(rim) × lead × normalised load (\|force\| / p95), from the rim position only (about 8 ms old, not the game's delayed sign). Faded in between rim 0.03 and 0.08 so it cannot chatter at centre, gated on the game's \|force\| (none below 0.05, full from 0.15: nothing on straights or in menus), and slewed at 4/s. 0 = off. |
-| `Ffb.ConsoleRumbleFromLoad` | `true` | Console: the small rumble motor also follows how fast the game's \|force\| changes (up to 0.3), on top of the `RumbleMode` texture. |
+| `Ffb.ConsoleRumbleFromLoad` | `false` | Console: the small rumble motor also follows how fast the game's \|force\| changes (up to 0.3), on top of the `RumbleMode` texture. |
 | `Ffb.HybridFadeBelow` | `0.03` | Hybrid: the game's force counts as "about zero" below this (and stops counting above 1.5×). While it is, the fit is held, not updated. |
 | `Ffb.HybridIdleMs` | `1500` | Hybrid Fit: the spring fades only after the force has been about zero this long without a break, or no game effect has played for 250 ms (pits, menus). Braking lulls on a straight keep the spring, its k, centre and load level. |
 | `Ffb.HybridSpringSlew` | `300` | Hybrid Fit: the most the spring coefficient may change, counts per second (127 = full), so it never steps. 0 = off. |
@@ -344,11 +346,30 @@ back through the game.
 | --- | --- | --- |
 | Assetto Corsa EVO | Steering rotation **270°** | Matches the rim, so 1° at the rim is 1° in the car. |
 | | Force feedback **~70%** | The bridge's auto-gain scales the spring to the game's force; 70% leaves headroom so kerbs and slides still stand out. |
-| | Dynamic damping **50** | The wheel plays its own dampers (`WheelDamper`, three copies); the game's on top at 50 keeps the rim settled hands-off without feeling dead. |
+| | Dynamic damping **50** | The wheel plays its own dampers (`WheelDamper` 1.0, two copies); the game's on top at 50 keeps the rim settled hands-off without feeling dead. |
+| | Bridge: `"InvertForce": true` | EVO's force sign is the other way round. Not the default, because it is per game: without it EVO's direct detail and kicks push the wrong way. |
 
 Other games: set the rotation to 270° (or the car's own lock if the game
-insists, then lower `Input.SteerCurve` if it feels slow), and start the force
-around 70%.
+insists, then lower `Input.SteerCurve` if it feels slow), start the force
+around 70%, and leave the bridge on `WheelBridge preset baseline`. If kerbs
+and slides jolt the wrong way, flip `InvertForce`. The defaults are the
+tested baseline; change the feel with the [Tuning](#tuning) knobs.
+
+## Tuning
+
+The defaults (`WheelBridge preset baseline`) are the tested feel. Everything
+else is taste. Three presets: `baseline`; `more-fight` (more push back on
+turn-in, firmer centre); `light` (less centring and weight). Apply one with
+`WheelBridge preset <name>` and restart `run`. Five knobs cover nearly all of
+it, all in `config.json`:
+
+| Feel | Knob | Default | More / less |
+| --- | --- | --- | --- |
+| **Strength** (how hard it centres and fights) | `Ffb.ConsoleSpringCount` / `Ffb.ConsoleSpringCentreLead` | `3` / `0.35` | Springs 1–3 set the centring; the lead (0–1) is the active push back toward centre when cornering. `more-fight` uses lead 0.5, `light` 2 springs and 0.2. |
+| **Centre feel** | `Input.SteerCurveMix` | `0.6` | Lower (0.4) is less vague around the centre, a quicker first few degrees; higher is calmer and slower there. 0 = linear. |
+| **Weight** (rim heaviness when you move it) | `Ffb.WheelFriction` / `Ffb.WheelDamperCount` | `0.15` / `2` | Friction 0–0.3 adds drag at any speed (too much feels notchy near the centre); dampers 1–3 resist fast moves. |
+| **Kerb jolts** | `Ffb.ConsoleDirectGain` | `0.3` | 0 = none; 0.6 = big. Small jitter is filtered out by `ConsoleDirectDeadband` (0.08) either way. |
+| **Rumble** | `Ffb.RumbleGain` | `2.5` | 0 = off; 1–4 from subtle to strong. |
 
 ## Tested on
 

@@ -21,6 +21,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Tuning presets (WheelBridge preset <name>), carried inside the exe. -->
+    <EmbeddedResource Include="../../presets/*.json" LogicalName="WheelBridge.presets.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Virtual Xbox 360 controller (Pad.Mode). MIT. Needs the ViGEmBus driver at
          run time; without it the bridge carries on without the pad. -->
     <PackageReference Include="Nefarius.ViGEm.Client" Version="1.21.256" />
