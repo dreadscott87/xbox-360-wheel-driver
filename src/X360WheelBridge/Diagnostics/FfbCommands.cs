@@ -353,6 +353,80 @@ public static class FfbCommands
     }
 
     /// <summary>
+    /// WheelBridge centrecheck [coef]: where the wheel's own autocentre and
+    /// the bridge's spring (centre 0 plus Ffb.SpringCentreTrim) actually let
+    /// the rim rest. For each, alone: the motor pushes the rim to one side
+    /// with a gentle constant (index 1) for 800 ms, lets go, and the rest
+    /// position is the mean over the last 500 ms of 2 s hands-off; then from
+    /// the other side. Prints both and the trim that aligns them.
+    /// </summary>
+    public static int CentreCheck(RawBackend raw, double coefficient, CancellationToken token, FfbConfig ffb)
+    {
+        const byte constIndex = 1, springIndex = EffectForceOutput.HybridSpringIndex;
+        const sbyte push = 48;   // ~0.38: enough to beat either centring force
+        coefficient = Math.Clamp(Math.Abs(coefficient) > 1 ? coefficient / 127.0 : coefficient, 0.1, 1);
+        Console.WriteLine("Centre check: the autocentre alone, then the spring alone (coefficient " +
+                          $"{coefficient:0.00}, centre byte {HybridForce.CentreToByte(0, ffb)} with SpringCentreTrim {ffb.SpringCentreTrim:0.000}).");
+        Console.WriteLine("HANDS OFF the rim throughout: the motor pushes it to each side and lets go. AC adapter in. Ctrl+C stops it.");
+
+        void Send(byte[] p, int gapMs = 15) { raw.SendRawPacket(p); Thread.Sleep(gapMs); }
+
+        double Settle(sbyte direction, Action keepAlive)
+        {
+            Send(WheelProtocol.ConstantParams(constIndex, direction));
+            Send(WheelProtocol.Start(constIndex));
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 800 && !token.IsCancellationRequested) Thread.Sleep(10);
+            Send(WheelProtocol.ConstantParams(constIndex, 0));
+            Send(WheelProtocol.Stop(constIndex));
+            clock.Restart();
+            double sum = 0; int n = 0; long nextKeep = 1000;
+            while (clock.ElapsedMilliseconds < 2000 && !token.IsCancellationRequested)
+            {
+                if (clock.ElapsedMilliseconds >= nextKeep) { keepAlive(); nextKeep += 1000; }
+                if (clock.ElapsedMilliseconds >= 1500 && raw.TryRead(out var r)) { sum += r.SteeringNormalized; n++; }
+                Thread.Sleep(5);
+            }
+            double rest = n > 0 ? sum / n : double.NaN;
+            Console.WriteLine($"  from the {(direction > 0 ? "right" : "left ")}: rests at {rest:+0.000;-0.000}");
+            return rest;
+        }
+
+        using var log = new InPacketLog(raw);
+        Send(WheelProtocol.DeviceControl(WheelProtocol.ControlReset), 50);
+        Send(WheelProtocol.DeviceControl(WheelProtocol.GainFull));
+        Send(WheelProtocol.CreateConstant(constIndex, 0xFF));
+        Send(WheelProtocol.ZeroEnvelope(constIndex));
+
+        Console.WriteLine("Native autocentre (spring off):");
+        Send(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn));
+        double acR = Settle(push, () => { }), acL = Settle((sbyte)-push, () => { });
+
+        Console.WriteLine("Bridge spring at index 7 (autocentre off):");
+        Send(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOff));
+        Send(WheelProtocol.CreateCondition(springIndex, WheelProtocol.EffectTypeSpring));
+        Send(WheelProtocol.Condition(springIndex, HybridForce.SpringBlock(WheelProtocol.ToSigned(coefficient), 0, 1.0, ffb)));
+        Send(WheelProtocol.Start(springIndex));
+        void Restart() { raw.SendRawPacket(WheelProtocol.Stop(springIndex)); raw.SendRawPacket(WheelProtocol.Start(springIndex)); }
+        double spR = Settle(push, Restart), spL = Settle((sbyte)-push, Restart);
+        log.PrintPending();
+
+        if (!token.IsCancellationRequested)
+            Console.WriteLine(BenchVerdicts.CentreCheckVerdict(acR, acL, spR, spL, ffb.SpringCentreTrim));
+
+        Console.WriteLine("Releasing: stop, free, autocentre on.");
+        foreach (byte i in new[] { constIndex, springIndex })
+        {
+            Send(WheelProtocol.Stop(i), 20);
+            Send(WheelProtocol.Free(i), 20);
+        }
+        Send(WheelProtocol.DeviceControl((byte)Math.Clamp(ffb.WheelDeviceGain, 0x40, 0x7F)), 20);
+        Send(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn), 20);
+        log.PrintFor(150, CancellationToken.None);
+        return 0;
+    }
+
+    /// <summary>
     /// The bridge's sign convention, checked end to end on the hardware: a
     /// positive magnitude must move the raw steering value up. The bridge
     /// damper (-k x velocity), the idle spring and the PC-side conditions

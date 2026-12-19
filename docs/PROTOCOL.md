@@ -411,6 +411,18 @@ disable, 3 stop all, 4 reset, 5 pause, 6 continue) and bits 3–5 the native
 On AC power the wheel runs its autocentre with no host packets at all
 **[x360tw]**.
 
+Device gain against the autocentre **[hw]**, one observation: in a game menu
+(no game force), Console mode's `DeviceGain` source with the autocentre on
+and the device gain at its floor (`40 | 22`, ~0.35) let the rim swing side
+to side by itself. The likely reading is that the device gain weakened the
+on-wheel dampers (and springs) while the native autocentre kept its
+strength, leaving an underdamped autocentre. So the device gain apparently
+does **not** scale the autocentre, despite the line above
+**[unverified]** — not measured directly. The bridge therefore never lowers
+the gain with the autocentre on. Whether the autocentre's centre matches a
+spring's centre byte 0 is measured by `WheelBridge centrecheck`
+**[unverified]** until reported.
+
 #### 4.0.3 Constant force
 
 ```

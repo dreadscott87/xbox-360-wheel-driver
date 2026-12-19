@@ -1746,7 +1746,7 @@ Console.WriteLine("Console mode: the game's |force| sets the spring strength");
         && new FfbConfig { Mode = FfbMode.Direct, KeepWheelAutocentre = true }.KeepWheelAutocentreInUse, "");
     // The manual law, with the earlier defaults, for the tests below.
     var cc = new FfbConfig { Mode = FfbMode.Console, ConsoleBase = 0.15, ConsoleGain = 1.5, ConsoleSmoothMs = 120,
-        ConsoleDirectGain = 0, ConsoleAutoGain = false, ConsoleSpringCount = 1 };
+        ConsoleDirectGain = 0, ConsoleAutoGain = false, ConsoleSpringCount = 1, ConsoleSpringCentreLead = 0 };
     Near("stiffness: no force = base", ConsoleForce.Stiffness(0, cc), 0.15, 1e-12);
     Near("stiffness: 0.3 -> 0.15 + 0.45", ConsoleForce.Stiffness(0.3, cc), 0.60, 1e-12);
     Near("stiffness: clamped at 1", ConsoleForce.Stiffness(0.9, cc), 1.0, 1e-12);
@@ -1768,7 +1768,7 @@ Console.WriteLine("Console mode: the game's |force| sets the spring strength");
     }
     Check("ks and the spring do not depend on the force's sign", same, $"{pos.Ks:0.000} vs {neg.Ks:0.000}");
     Check("centre stays 0", pos.Spring is { } ps && ps.Center == 0, $"{pos.Spring}");
-    Check("no constant force by default", pos.Output == 0 && neg.Output == 0, "");
+    Check("no constant force with direct gain and centre lead 0", pos.Output == 0 && neg.Output == 0, "");
 
     // Effect source: at most 25 a second, only on a change of 2 counts or more.
     var fx = new ConsoleForce(cc);
@@ -1798,7 +1798,7 @@ Console.WriteLine("Console mode: the game's |force| sets the spring strength");
         ac.Update(0.5 * Math.Abs(Math.Sin(ms / 200.0)), 0, true, 0.005, ms);
         if (ac.AutocentreGain != lastAc) { acChanges++; minAcGap = Math.Min(minAcGap, ms - lastAcMs); lastAcMs = ms; lastAc = ac.AutocentreGain; }
     }
-    Check("autocentre: at most 10 a second", minAcGap >= 100 - 1e-9, $"min gap {minAcGap:0} ms");
+    Check("autocentre: at most one change per 30 ms", minAcGap >= 30 - 1e-9, $"min gap {minAcGap:0} ms");
     Check("autocentre: no spring effect", ac.Spring is null, "");
     Check("autocentre source keeps the wheel's autocentre on", new Func<bool>(() =>
     {
@@ -1816,7 +1816,7 @@ Console.WriteLine("Console mode: the game's |force| sets the spring strength");
     Near("no effect for 400 ms: ks = base", idle.Ks, 0.15, 1e-9);
 
     // Direct detail: high-passed, so a steady force adds nothing.
-    var det = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleDirectGain = 0.5 });
+    var det = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleDirectGain = 0.5, ConsoleDirectDeadband = 0 });
     for (int i = 0; i < 300; i++) det.Update(0.6, 0, true, 0.01, i * 10);
     Near("direct gain: a steady force fades out of the constant", det.Output, 0, 0.01);
     det.Update(0.9, 0, true, 0.01, 3000);
@@ -2008,18 +2008,15 @@ Console.WriteLine("Console auto-gain, DeviceGain source, quieter constant");
         dg.Update(0.4 * Math.Abs(Math.Sin(ms / 400.0)) + 0.002 * Math.Sin(ms), 0, true, 0.005, ms);
         if (dg.AutocentreGain != lastG) { changes++; minGap = Math.Min(minGap, ms - lastMs); lastMs = ms; lastG = dg.AutocentreGain; }
     }
-    Check("device gain: at most 10 changes a second", minGap >= 100 - 1e-9, $"min gap {minGap:0} ms, {changes} changes");
+    Check("device gain: at most one change per 30 ms", minGap >= 30 - 1e-9, $"min gap {minGap:0} ms, {changes} changes");
     Check("device gain: the spring block never changes (created once)", dg.Spring == springBefore, "");
     Check("device gain: spring copies x3 like Effect", EffectForceOutput.SpringCount(new FfbConfig { ConsoleSpringSource = ConsoleSpringSource.DeviceGain }) == 3, "");
     var hy = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleSpringSource = ConsoleSpringSource.DeviceGain, ConsoleAutoGain = false,
         ConsoleBase = 0, ConsoleGain = 1, ConsoleSmoothMs = 0, ConsoleGainFloor = 0 });
     hy.Update(0.5, 0, true, 0.01, 0);
     byte g0 = hy.AutocentreGain!.Value;
-    hy.Update(0.5 + 1.2 / 63, 0, true, 0.01, 200);   // one step up
-    Check("device gain hysteresis: a 1-step change waits", hy.AutocentreGain == g0, $"{hy.AutocentreGain:X2} vs {g0:X2}");
-    hy.Update(0.5 + 1.2 / 63, 0, true, 0.01, 600);
-    Check("... and goes once it has stood 300 ms", hy.AutocentreGain == g0 + 1, $"{hy.AutocentreGain:X2}");
-
+    for (int i = 1; i <= 50; i++) hy.Update(0.5 + 0.9 / 63, 0, true, 0.01, i * 10);   // under one step away
+    Check("device gain hold: a target under 1 step away is not followed", hy.AutocentreGain == g0, $"{hy.AutocentreGain:X2} vs {g0:X2}");
     // Constant detail: only on a 2-count change, at most 60/s.
     var dc = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleDirectGain = 1.0 });
     int outChanges = 0; double lastOut = 0, minOutGap = double.PositiveInfinity, lastOutMs = double.NegativeInfinity;
@@ -2035,6 +2032,129 @@ Console.WriteLine("Console auto-gain, DeviceGain source, quieter constant");
     }
     Check("direct detail: changes of 2 counts or more", outChanges > 0, $"{outChanges}");
     Check("direct detail: at most 60 a second", minOutGap >= 1000.0 / 60 - 1e-9, $"{minOutGap:0.0} ms");
+}
+
+Console.WriteLine();
+Console.WriteLine("Console nudges: direct deadband, gain slew, centre lead; centrecheck, trim, 4th spring");
+{
+    // 1. Soft-knee deadband.
+    Near("deadband: below d - k/2 is zero", ConsoleForce.SoftDeadband(0.05, 0.08), 0, 1e-12);
+    Near("deadband: above d + k/2 is |x| - d", ConsoleForce.SoftDeadband(0.3, 0.08), 0.22, 1e-12);
+    Near("deadband: odd", ConsoleForce.SoftDeadband(-0.3, 0.08), -0.22, 1e-12);
+    Near("deadband: knee joins without a step (lower)", ConsoleForce.SoftDeadband(0.06 + 1e-9, 0.08), 0, 1e-6);
+    Near("deadband: knee joins without a step (upper)", ConsoleForce.SoftDeadband(0.10, 0.08), 0.02, 1e-9);
+    Check("deadband: knee is monotonic", Enumerable.Range(0, 100).All(i => ConsoleForce.SoftDeadband((i + 1) * 0.002, 0.08) >= ConsoleForce.SoftDeadband(i * 0.002, 0.08)), "");
+    Near("deadband 0 passes everything", ConsoleForce.SoftDeadband(0.01, 0), 0.01, 1e-12);
+
+    var cfgDb = new FfbConfig { Mode = FfbMode.Console, ConsoleDirectGain = 1.0, ConsoleSpringCentreLead = 0 };
+    Near("deadband default 0.08", cfgDb.ConsoleDirectDeadband, 0.08, 1e-12);
+    var jit = new ConsoleForce(cfgDb);
+    double maxJit = 0;
+    for (int i = 0; i < 2000; i++)
+    {
+        double ms = i * 5.0;
+        double o0 = jit.Update(0.4 + 0.04 * Math.Sin(ms / 7.0), 0, true, 0.005, ms);
+        if (i > 200) maxJit = Math.Max(maxJit, Math.Abs(o0));
+    }
+    Check("deadband: +-0.04 physics jitter gives no constant force", maxJit == 0, $"{maxJit:0.000}");
+    double kerb = 0;
+    for (int i = 0; i < 20; i++) kerb = Math.Max(kerb, jit.Update(0.8, 0, true, 0.005, 10000 + i * 5.0));
+    Check("deadband: a 0.4 kerb step passes", kerb > 0.25, $"{kerb:0.00}");
+
+    var ch = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleDirectGain = 1.0, ConsoleDirectChangeOnly = true, ConsoleSpringCentreLead = 0 });
+    for (int i = 0; i < 200; i++) ch.Update(0.4, 0, true, 0.005, i * 5.0);
+    double chPeak = 0;
+    for (int i = 0; i < 8; i++) chPeak = Math.Max(chPeak, ch.Update(0.8, 0, true, 0.005, 1000 + i * 5.0));
+    Check("change-only: a step passes while it is under 50 ms old", chPeak > 0.25, $"{chPeak:0.00}");
+    double chAfter = 0;
+    for (int i = 8; i < 40; i++) chAfter = ch.Update(0.8, 0, true, 0.005, 1000 + i * 5.0);
+    Near("change-only: gone once the step is over 50 ms old", chAfter, 0, 1e-12);
+    double chJit = 0;
+    for (int i = 0; i < 400; i++) { double o1 = ch.Update(0.8 + 0.03 * Math.Sin(i), 0, true, 0.005, 2000 + i * 5.0); if (i > 20) chJit = Math.Max(chJit, Math.Abs(o1)); }
+    Check("change-only: jitter under the deadband is dropped", chJit == 0, $"{chJit:0.000}");
+
+    // 2. Device gain slew.
+    var slewCfg = new FfbConfig { Mode = FfbMode.Console, ConsoleSpringSource = ConsoleSpringSource.DeviceGain, ConsoleAutoGain = false,
+        ConsoleBase = 0, ConsoleGain = 1, ConsoleSmoothMs = 0, ConsoleGainFloor = 0, ConsoleSpringCentreLead = 0 };
+    Near("gain slew default 2.0/s", slewCfg.ConsoleGainSlewPerSec, 2.0, 1e-12);
+    var sl = new ConsoleForce(slewCfg);
+    sl.Update(0, 0, true, 0.005, 0);
+    int maxJump = 0; byte prevG = sl.AutocentreGain!.Value; double fullAtMs = double.NaN, minGap2 = double.PositiveInfinity, lastSend = 0;
+    for (int i = 1; i < 400; i++)
+    {
+        double ms = i * 5.0;
+        sl.Update(1.0, 0, true, 0.005, ms);
+        byte now = sl.AutocentreGain!.Value;
+        if (now != prevG) { maxJump = Math.Max(maxJump, Math.Abs(now - prevG)); minGap2 = Math.Min(minGap2, ms - lastSend); lastSend = ms; prevG = now; }
+        if (now == 0x7F && double.IsNaN(fullAtMs)) fullAtMs = ms;
+        if (i == 100) Check("gain steps counter counts the changes in the last second", sl.GainStepsPerSecond is > 10 and <= 34, $"{sl.GainStepsPerSecond}");
+    }
+    Check("gain slew: 0 -> 1 takes about 0.5 s", fullAtMs is >= 480 and <= 560, $"{fullAtMs:0} ms");
+    Check("gain slew: no jump over 4 steps (2/s x 30 ms x 63)", maxJump <= 4, $"{maxJump}");
+    Check("gain slew: at most one change per 30 ms", minGap2 >= 30 - 1e-9, $"{minGap2:0} ms");
+    Check("status shows gain steps", ConsoleForce.StatusText(0.5, ConsoleSpringSource.DeviceGain, null, 7) == "cons ks 0.50 src devicegain gs 7/s | ",
+        ConsoleForce.StatusText(0.5, ConsoleSpringSource.DeviceGain, null, 7));
+
+    // 3. Centre lead.
+    Near("centre lead default 0.35", new FfbConfig().ConsoleSpringCentreLead, 0.35, 1e-12);
+    Near("lead fade: 0 inside 0.03", ConsoleForce.LeadFade(0.02), 0, 1e-12);
+    Near("lead fade: 1 past 0.08", ConsoleForce.LeadFade(-0.1), 1, 1e-12);
+    Check("lead fade: between, partial", ConsoleForce.LeadFade(0.055) is > 0.3 and < 0.7, "");
+    Near("lead gate: 0 for |force| under 0.05", ConsoleForce.LeadGate(0.04), 0, 1e-12);
+    Near("lead gate: 1 from 0.15", ConsoleForce.LeadGate(0.2), 1, 1e-12);
+    var leadCfg = new FfbConfig { Mode = FfbMode.Console, ConsoleAutoGain = false, ConsoleSmoothMs = 0, ConsoleDirectGain = 0, ConsoleSpringCentreLead = 0.35 };
+    var ld = new ConsoleForce(leadCfg);
+    double lo = 0;
+    for (int i = 0; i < 200; i++) lo = ld.Update(0.6, 0.3, true, 0.005, i * 5.0);
+    Check("lead: rim right, cornering -> push left (toward centre)", lo < -0.15, $"{lo:0.00}");
+    for (int i = 0; i < 200; i++) lo = ld.Update(0.6, -0.3, true, 0.005, 1000 + i * 5.0);
+    Check("lead: rim left -> push right, sign from the rim not the force", lo > 0.15, $"{lo:0.00}");
+    double maxStep = 0, lastLead = ld.Lead;
+    for (int i = 0; i < 400; i++)
+    {
+        ld.Update(0.6, 0.02 * Math.Sin(i * 0.7), true, 0.005, 2000 + i * 5.0);
+        maxStep = Math.Max(maxStep, Math.Abs(ld.Lead - lastLead)); lastLead = ld.Lead;
+    }
+    Check("lead: rate-limited (4/s)", maxStep <= 4 * 0.005 + 1e-12, $"{maxStep:0.000}");
+    Near("lead: chatter around centre settles to none", ld.Lead, 0, 1e-12);
+    for (int i = 0; i < 200; i++) ld.Update(0.02, 0.3, true, 0.005, 5000 + i * 5.0);
+    Near("lead: none on a straight (small |force|)", ld.Lead, 0, 1e-12);
+    for (int i = 0; i < 200; i++) ld.Update(0.6, 0.3, true, 0.005, 6000 + i * 5.0);
+    for (int i = 0; i < 200; i++) ld.Update(0, 0.3, false, 0.005, 7000 + i * 5.0);
+    Near("lead: none in menus", ld.Lead, 0, 1e-12);
+
+    // Centre check and trim.
+    var (cRest, cBand) = BenchVerdicts.Rest(0.05, -0.01);
+    Near("centrecheck: rest is the midpoint", cRest, 0.02, 1e-12);
+    Near("centrecheck: band is half the gap", cBand, 0.03, 1e-12);
+    Near("centrecheck: suggested trim moves the spring onto the autocentre", BenchVerdicts.SuggestedTrim(0.02, -0.01, 0.005), 0.035, 1e-12);
+    Check("centrecheck verdict: mismatch suggests the trim",
+        BenchVerdicts.CentreCheckVerdict(0.04, 0.0, 0.0, -0.04, 0).Contains("\"SpringCentreTrim\": 0.040"),
+        BenchVerdicts.CentreCheckVerdict(0.04, 0.0, 0.0, -0.04, 0));
+    Check("centrecheck verdict: aligned", BenchVerdicts.CentreCheckVerdict(0.01, -0.01, 0.012, -0.008, 0).Contains("aligned"), "");
+    var trimCfg = new FfbConfig { SpringCentreTrim = 0.05 };
+    Check("trim moves the centre byte", HybridForce.CentreToByte(0, trimCfg) == WheelProtocol.ToSigned(0.05), $"{HybridForce.CentreToByte(0, trimCfg)}");
+    Near("trim: ByteToCentre is the inverse", HybridForce.ByteToCentre(HybridForce.CentreToByte(0.2, trimCfg), trimCfg), 0.2, 0.01);
+    var trimCons = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, SpringCentreTrim = -0.04, ConsoleAutoGain = false, ConsoleSpringCentreLead = 0 });
+    for (int i = 0; i < 50; i++) trimCons.Update(0.5, 0, true, 0.01, i * 10);
+    Check("Console spring uses the trim", trimCons.Spring is { } ts && ts.Center == WheelProtocol.ToSigned(-0.04), $"{trimCons.Spring}");
+
+    // DeviceGain with the autocentre: the menu swing on hardware.
+    var dgAuto = new FfbConfig { Mode = FfbMode.Console, ConsoleSpringSource = ConsoleSpringSource.DeviceGain };
+    Check("DeviceGain: autocentre off unless set", !dgAuto.KeepWheelAutocentreInUse && Math.Abs(dgAuto.ConsoleGainFloorInUse - 0.35) < 1e-12, "");
+    var dgKeep = new FfbConfig { Mode = FfbMode.Console, ConsoleSpringSource = ConsoleSpringSource.DeviceGain, KeepWheelAutocentre = true, ConsoleAutoGain = false, ConsoleSpringCentreLead = 0 };
+    var dgk = new ConsoleForce(dgKeep);
+    for (int i = 0; i < 100; i++) dgk.Update(0, 0, false, 0.01, i * 10);
+    Check("DeviceGain with the autocentre kept on: gain never below full (menu)", dgk.AutocentreGain == 0x7F, $"{dgk.AutocentreGain:X2}");
+    Check("Effect stays the release default; autocentre on with it", new FfbConfig().ConsoleSpringSource == ConsoleSpringSource.Effect && new FfbConfig().KeepWheelAutocentreInUse, "");
+
+    // 4th spring copy only with the autocentre off.
+    var four = new AppConfig(); four.Ffb.Mode = FfbMode.Console; four.Ffb.ConsoleSpringCount = 4; four.Validate();
+    Check("ConsoleSpringCount 4 clamps to 3 with the autocentre on (Console default)", four.Ffb.ConsoleSpringCount == 3, $"{four.Ffb.ConsoleSpringCount}");
+    var fourOff = new AppConfig(); fourOff.Ffb.Mode = FfbMode.Console; fourOff.Ffb.KeepWheelAutocentre = false; fourOff.Ffb.ConsoleSpringCount = 4; fourOff.Validate();
+    Check("... and is allowed with KeepWheelAutocentre false", fourOff.Ffb.ConsoleSpringCount == 4, $"{fourOff.Ffb.ConsoleSpringCount}");
+    Check("4 springs: indexes 7, 11, 12, 13 within the slot cap", EffectForceOutput.SpringCount(fourOff.Ffb) == 4
+        && EffectForceOutput.SlotsUsed(fourOff.Ffb) <= EffectForceOutput.MaxEffectSlots && EffectForceOutput.IsSpringIndex(13), EffectForceOutput.DescribeSlots(fourOff.Ffb));
 }
 
 Console.WriteLine();

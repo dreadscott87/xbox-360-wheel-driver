@@ -279,9 +279,16 @@ wheel (−127…127, + = right).
 - **release defaults** (delete `config.json` or run `init` first): EVO at
   270°, FFB 70%, dynamic damping 50. Does it feel as good as the tuned
   config with no settings? Watch `p95 … gain …` settle over a few laps and
-  check `learned.json` appears. Then `"ConsoleSpringSource": "DeviceGain"`:
-  compare the status line's `out …/s` and the feel (heavier dampers in
-  corners is expected); if it is as good, it can become the default.
+  check `learned.json` appears. (`DeviceGain` with the autocentre on swung
+  the rim in a menu: Effect stays the default.)
+- **nudges and centre** (hands off): `WheelBridge centrecheck`. If it says
+  MISMATCH, set the `SpringCentreTrim` it prints and run it again until
+  aligned. Then in EVO: are the nudges near centre gone? Try
+  `"ConsoleDirectDeadband"` 0.08 (default), 0.12, and
+  `"ConsoleDirectChangeOnly": true`; and `"KeepWheelAutocentre": false` with
+  `"ConsoleSpringCount": 4` (no second centre).
+- **fight back**: `ConsoleSpringCentreLead` 0.35 (default), then 0.6 and 0:
+  does the wheel push back on turn-in? Any chatter at centre or on straights?
 - **shift kick and kerbs**: shift up and down with the paddles: a short
   jolt each time? Too much: `ShiftKickForce` 0.1 or 0 (rumble only), or
   lower `ShiftKickRumble`. Ride a kerb: a burst? If it fires on ordinary

@@ -48,7 +48,7 @@ public sealed class EffectForceOutput
     /// <summary>Ffb.WheelDamperCount: copies of the damper after the first (index 2).</summary>
     public static readonly byte[] WheelDamperCopyIndexes = { 9, 10 };
     /// <summary>Ffb.ConsoleSpringCount: copies of the Console spring after the first (index 7).</summary>
-    public static readonly byte[] SpringCopyIndexes = { 11, 12 };
+    public static readonly byte[] SpringCopyIndexes = { 11, 12, 13 };   // 13: only with the autocentre off
     /// <summary>
     /// The most effect slots the bridge will use at once. The wheel's pool
     /// size is not known: x360wheel-ffb has used indexes up to 250, and effect

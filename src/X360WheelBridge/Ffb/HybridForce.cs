@@ -442,14 +442,15 @@ public sealed class HybridForce
     /// Steering position (-1..1, + = right) to the spring's centre byte: the
     /// single conversion everything uses (Track, Fit, the spring bench
     /// command). round(centre x Ffb.SpringCentreSign x Ffb.SpringCentreScale
-    /// x 127), clamped to +-127. Sign +1 and scale 1 are the assumption that
+    /// x 127), clamped to +-127, after adding Ffb.SpringCentreTrim (centrecheck). Sign +1 and scale 1 are the assumption that
     /// centre 7F is full right lock; set them from the bench once measured.
     /// </summary>
     public static sbyte CentreToByte(double centre, FfbConfig? config = null)
     {
         double sign = config is null ? 1 : config.SpringCentreSign;
         double scale = config is null ? 1 : config.SpringCentreScale;
-        return WheelProtocol.ToSigned(Math.Clamp(centre * sign * scale, -1, 1));
+        double trim = config is null ? 0 : config.SpringCentreTrim;
+        return WheelProtocol.ToSigned(Math.Clamp((centre + trim) * sign * scale, -1, 1));
     }
 
     /// <summary>The inverse of <see cref="CentreToByte"/>: where the wheel's spring centre is, in steering units.</summary>
@@ -457,7 +458,8 @@ public sealed class HybridForce
     {
         double sign = config is null ? 1 : config.SpringCentreSign;
         double scale = config is null ? 1 : config.SpringCentreScale;
-        return b / 127.0 / (sign * scale);
+        double trim = config is null ? 0 : config.SpringCentreTrim;
+        return b / 127.0 / (sign * scale) - trim;
     }
 
     /// <summary>The on-wheel spring block for coefficient byte <paramref name="c"/> centred at <paramref name="centre"/>.</summary>

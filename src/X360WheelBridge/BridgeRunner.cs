@@ -140,10 +140,15 @@ public sealed class BridgeRunner : IDisposable
                   {
                       ConsoleSpringSource.Effect => $"spring effect x{config.Ffb.ConsoleSpringCount}, updated with the strength",
                       ConsoleSpringSource.DeviceGain => $"spring effect x{config.Ffb.ConsoleSpringCount} at full, strength by device gain 40|n " +
-                                                        $"(floor {config.Ffb.ConsoleGainFloor:0.00}; scales the dampers and friction too)",
+                                                        $"(floor {config.Ffb.ConsoleGainFloorInUse:0.00}" + (config.Ffb.KeepWheelAutocentreInUse ? ", held at full: the autocentre is on" : "") + "; scales the dampers and friction too)",
                       _ => "the wheel's autocentre via device gain 40|n",
                   }) +
-                  (config.Ffb.ConsoleDirectGain > 0 ? $"); constant x{config.Ffb.ConsoleDirectGain:0.00} of the force above 3 Hz" : "); no constant force")
+                  (config.Ffb.ConsoleDirectGain > 0
+                      ? $"); constant x{config.Ffb.ConsoleDirectGain:0.00} of the force " +
+                        (config.Ffb.ConsoleDirectChangeOnly ? "change over 50 ms" : "above 3 Hz") +
+                        $" past a {config.Ffb.ConsoleDirectDeadband:0.00} deadband"
+                      : "); no constant force") +
+                  (config.Ffb.ConsoleSpringCentreLead > 0 ? $"; centre lead {config.Ffb.ConsoleSpringCentreLead:0.00} (experimental)" : "")
                 : "Console needs raw effect mode (Backend Raw, RawForceMode Effect); running Direct"
             : config.Ffb.Mode == FfbMode.Direct
             ? "Direct (the game's whole force through the constant effect)"
@@ -601,7 +606,8 @@ public sealed class BridgeRunner : IDisposable
                           : "") +
                       (_engine.HybridActive ? HybridStatusText(_engine.Hybrid) : "") +
                       (_engine.ConsoleActive ? ConsoleForce.StatusText(_engine.ConsoleKs, _config.Ffb.ConsoleSpringSource,
-                          _config.Ffb.ConsoleAutoGain ? _engine.ConsoleScale : null) : "") +
+                          _config.Ffb.ConsoleAutoGain ? _engine.ConsoleScale : null,
+                          _config.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect ? null : _engine.ConsoleGainStepsPerSecond) : "") +
                       (_backend is RawBackend counted ? $"out {counted.PacketsPerSecond(LatencyProbe.NowMs),3:0}/s " : "") +
                       $"fx {status.ActiveEffects}/{status.AllocatedEffects} " +
                       $"upd {_engine.ParameterReportsPerSecond,3:0}/s " +

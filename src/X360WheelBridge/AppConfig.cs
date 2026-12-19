@@ -242,8 +242,9 @@ public sealed class FfbConfig
     public int WheelDamperCount { get; set; } = 3;
 
     /// <summary>
-    /// Console (source Effect): copies of the centring spring (1-3; indexes
-    /// 7, 11, 12), updated together. Each copy's update rate is divided by
+    /// Console (sources Effect, DeviceGain): copies of the centring spring
+    /// (1-3 on indexes 7, 11, 12; up to 4, adding 13, when KeepWheelAutocentre
+    /// is false), updated together. Each copy's update rate is divided by
     /// the count, to stay within the packet budget. Unverified on hardware.
     /// </summary>
     public int ConsoleSpringCount { get; set; } = 3;
@@ -294,6 +295,13 @@ public sealed class FfbConfig
 
     /// <summary>Scale of the centre byte: byte = centre x sign x this x 127. Measure with the spring bench command.</summary>
     public double SpringCentreScale { get; set; } = 1;
+
+    /// <summary>
+    /// Added to every on-wheel spring's centre (steering units, +-0.25), to
+    /// put it on the wheel's own autocentre centre. Measure with
+    /// `WheelBridge centrecheck`. 0 = none.
+    /// </summary>
+    public double SpringCentreTrim { get; set; } = 0;
 
     /// <summary>
     /// Hybrid safety: the rim sitting near a lock (|steering| > 0.9) this
@@ -390,6 +398,23 @@ public sealed class FfbConfig
     /// %APPDATA%\WheelBridge\learned.json. Off: ConsoleGain is used.
     /// </summary>
     public bool ConsoleAutoGain { get; set; } = true;
+
+    /// <summary>Console: soft-knee deadband on the high-passed force before ConsoleDirectGain; small physics jitter below it is dropped.</summary>
+    public double ConsoleDirectDeadband { get; set; } = 0.08;
+
+    /// <summary>Console: pass only the force's change over the last 50 ms (through the deadband) instead of its 3 Hz high-pass.</summary>
+    public bool ConsoleDirectChangeOnly { get; set; }
+
+    /// <summary>Console, sources DeviceGain and Autocentre: the device gain's slew limit, full range per second (0 = none).</summary>
+    public double ConsoleGainSlewPerSec { get; set; } = 2.0;
+
+    /// <summary>
+    /// Console (experimental): a constant push toward centre, this x the
+    /// normalised load, faded in between rim 0.03 and 0.08 and gated on the
+    /// game's |force| (0 below 0.05, full from 0.15: none on straights or in
+    /// menus). From the rim position only, not the game's sign. 0 = off.
+    /// </summary>
+    public double ConsoleSpringCentreLead { get; set; } = 0.35;
 
     /// <summary>Console, source DeviceGain: the lowest device gain used (0-1), so the dampers and friction never fade far.</summary>
     public double ConsoleGainFloor { get; set; } = 0.35;
@@ -492,8 +517,17 @@ public sealed class FfbConfig
     /// </summary>
     public bool? KeepWheelAutocentre { get; set; }
 
-    /// <summary>Not set: on in Console mode (tested best on hardware), off otherwise.</summary>
-    public bool KeepWheelAutocentreInUse => KeepWheelAutocentre ?? Mode == FfbMode.Console;
+    /// <summary>Not set: on in Console mode (tested best on hardware) except with source DeviceGain, off otherwise.</summary>
+    public bool KeepWheelAutocentreInUse => KeepWheelAutocentre ?? (Mode == FfbMode.Console && ConsoleSpringSource != ConsoleSpringSource.DeviceGain);
+
+    /// <summary>
+    /// The DeviceGain floor in use: ConsoleGainFloor, or 1.0 (gain never
+    /// lowered) when the wheel's autocentre is kept on. On hardware a lowered
+    /// gain with the autocentre on let the rim swing by itself in a menu: the
+    /// gain weakened the on-wheel dampers but apparently not the autocentre
+    /// (PROTOCOL.md 4.0.2).
+    /// </summary>
+    public double ConsoleGainFloorInUse => KeepWheelAutocentreInUse ? 1.0 : ConsoleGainFloor;
 
     /// <summary>
     /// Raw + Effect: route texture to the rumble motors as well (road noise,
@@ -819,6 +853,7 @@ public sealed class AppConfig
         Ffb.HybridSpringGain = Math.Clamp(Ffb.HybridSpringGain, 0.0, 4.0);
         Ffb.SpringCentreSign = Ffb.SpringCentreSign < 0 ? -1 : 1;
         Ffb.SpringCentreScale = Math.Clamp(Ffb.SpringCentreScale, 0.1, 10.0);
+        Ffb.SpringCentreTrim = Math.Clamp(Ffb.SpringCentreTrim, -0.25, 0.25);
         Ffb.SpringRunawayMs = Math.Clamp(Ffb.SpringRunawayMs, 0.0, 5000.0);
         Ffb.HybridTrackBase = Math.Clamp(Ffb.HybridTrackBase, 0.0, 1.0);
         Ffb.HybridTrackLoadGain = Math.Clamp(Ffb.HybridTrackLoadGain, 0.0, 4.0);
@@ -835,15 +870,19 @@ public sealed class AppConfig
         Ffb.HybridFitLagMs = Math.Clamp(Ffb.HybridFitLagMs, 0.0, 200.0);
         Ffb.HybridFadeBelow = Math.Clamp(Ffb.HybridFadeBelow, 0.0, 0.5);
         Ffb.WheelDamperCount = Math.Clamp(Ffb.WheelDamperCount, 1, 3);
-        Ffb.ConsoleSpringCount = Math.Clamp(Ffb.ConsoleSpringCount, 1, 3);
         Ffb.ConsoleBase = Math.Clamp(Ffb.ConsoleBase, 0.0, 1.0);
         Ffb.ConsoleGainFloor = Math.Clamp(Ffb.ConsoleGainFloor, 0.0, 1.0);
         Ffb.ConsoleGain = Math.Clamp(Ffb.ConsoleGain, 0.0, 20.0);
         Ffb.ConsoleSmoothMs = Math.Clamp(Ffb.ConsoleSmoothMs, 0.0, 5000.0);
         Ffb.ConsoleCentreTrackMs = Math.Clamp(Ffb.ConsoleCentreTrackMs, 0.0, 600000.0);
         Ffb.ConsoleDirectGain = Math.Clamp(Ffb.ConsoleDirectGain, 0.0, 2.0);
+        Ffb.ConsoleDirectDeadband = Math.Clamp(Ffb.ConsoleDirectDeadband, 0.0, 1.0);
+        Ffb.ConsoleGainSlewPerSec = Math.Clamp(Ffb.ConsoleGainSlewPerSec, 0.0, 100.0);
+        Ffb.ConsoleSpringCentreLead = Math.Clamp(Ffb.ConsoleSpringCentreLead, 0.0, 1.0);
         if (Ffb.Mode == FfbMode.Console && Ffb.ConsoleSpringSource == ConsoleSpringSource.Autocentre)
             Ffb.KeepWheelAutocentre = true;   // the wheel's own spring is the force
+        // A 4th spring copy only with the autocentre off: no second centre to fight.
+        Ffb.ConsoleSpringCount = Math.Clamp(Ffb.ConsoleSpringCount, 1, Ffb.KeepWheelAutocentreInUse ? 3 : 4);
         Ffb.HybridIdleMs = Math.Clamp(Ffb.HybridIdleMs, 0.0, 10000.0);
         Ffb.HybridSpringSlew = Math.Clamp(Ffb.HybridSpringSlew, 0.0, 10000.0);
         Ffb.MaxPacketsPerSecond = Math.Clamp(Ffb.MaxPacketsPerSecond, 5.0, 125.0);

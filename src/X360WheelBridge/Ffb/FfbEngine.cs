@@ -770,6 +770,12 @@ public sealed class FfbEngine
         get { lock (_gate) return ConsoleActive ? _console.AutocentreGain : null; }
     }
 
+    /// <summary>Console: device gain changes in the last second.</summary>
+    public int ConsoleGainStepsPerSecond
+    {
+        get { lock (_gate) return _console.GainStepsPerSecond; }
+    }
+
     /// <summary>Console auto-gain's learned scale (read it for the status line).</summary>
     public LoadScale ConsoleScale => _console.Scale;
 

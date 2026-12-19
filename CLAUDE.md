@@ -94,7 +94,16 @@ defaults (README "Tested on"). `ConsoleAutoGain` learns p95 of the load
 (`LoadScale`), per game in `%APPDATA%\WheelBridge\learned.json`
 (`LearnedStore`, game = foreground process at effect load). Source
 `DeviceGain` (springs at full, strength by device gain, floor 0.35) is
-unverified and not the default. `autocentre <0-1>` benches the gain.
+unverified and not the default. `autocentre <0-1>` benches the gain. DeviceGain with the autocentre on
+swung the rim in a menu on hardware (gain weakens the dampers, apparently
+not the autocentre), so DeviceGain defaults the autocentre off and never
+lowers the gain with it on (`ConsoleGainFloorInUse`); its gain is slewed
+(`ConsoleGainSlewPerSec`, ≤1 change per 30 ms, `gs N/s` on the status line).
+Against the nudges near centre: `ConsoleDirectDeadband` (0.08, soft knee;
+`ConsoleDirectChangeOnly` uses the 50 ms change), `Ffb.SpringCentreTrim`
+measured by `centrecheck`, and a 4th spring (index 13) only with the
+autocentre off. `ConsoleSpringCentreLead` (0.35, experimental) pushes toward
+centre from the rim alone, faded 0.03–0.08 and gated on |τ|.
 `Ffb.ShiftKick` (gear paddles LB/RB: rumble 200 for 60 ms + a 0.25 force
 pulse for 30 ms) and `Ffb.Impact` (|Δτ| > 0.25 in 30 ms: rumble 255 for 80 ms)
 live in `Ffb/KickEffects.cs`; their rumble edges are urgent in the scheduler.

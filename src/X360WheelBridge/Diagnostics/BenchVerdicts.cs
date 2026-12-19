@@ -31,4 +31,30 @@ public static class BenchVerdicts
                "moved toward it but stopped short or went past." + suggestion;
     }
 
+    /// <summary>
+    /// Where a centring force really centres: the midpoint of the rests
+    /// reached from the right and from the left (friction stops each one
+    /// short on its own side; half their gap is that stiction band).
+    /// </summary>
+    public static (double Centre, double Band) Rest(double fromRight, double fromLeft) =>
+        ((fromRight + fromLeft) / 2, Math.Abs(fromRight - fromLeft) / 2);
+
+    /// <summary>Ffb.SpringCentreTrim that would put the spring's centre on the autocentre's.</summary>
+    public static double SuggestedTrim(double autocentreCentre, double springCentre, double currentTrim) =>
+        Math.Round(Math.Clamp(currentTrim + autocentreCentre - springCentre, -0.25, 0.25), 3);
+
+    public static string CentreCheckVerdict(double acRight, double acLeft, double spRight, double spLeft, double currentTrim)
+    {
+        var (ac, acBand) = Rest(acRight, acLeft);
+        var (sp, spBand) = Rest(spRight, spLeft);
+        double gap = ac - sp, trim = SuggestedTrim(ac, sp, currentTrim);
+        string head = $"Autocentre rests at {ac:+0.000;-0.000} (+-{acBand:0.000}), spring at {sp:+0.000;-0.000} (+-{spBand:0.000}): " +
+                      $"gap {gap:+0.000;-0.000}. ";
+        if (Math.Abs(gap) < 0.01)
+            return head + "Centre verdict: aligned (under 0.01), no trim needed.";
+        return head + $"Centre verdict: MISMATCH - two centres fight near the middle, a notch when crossing it. " +
+               $"Set \"SpringCentreTrim\": {trim:0.000} (now {currentTrim:0.000}) and run this again, " +
+               "or keep the autocentre off (\"KeepWheelAutocentre\": false).";
+    }
+
 }

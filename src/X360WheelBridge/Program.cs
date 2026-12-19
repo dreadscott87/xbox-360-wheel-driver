@@ -198,6 +198,19 @@ switch (command.ToLowerInvariant())
         return WithRawBackend(raw => FfbCommands.Autocentre(raw, strength, ms, cancellation.Token, config.Ffb));
     }
 
+    case "centrecheck":
+    case "centercheck":
+    {
+        double coef = 0.5;
+        if (arguments.Count >= 1 && !double.TryParse(arguments[0], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out coef))
+        {
+            Console.Error.WriteLine("Usage: WheelBridge centrecheck [spring coefficient 0..1, default 0.5]");
+            return 1;
+        }
+        return WithRawBackend(raw => FfbCommands.CentreCheck(raw, coef, cancellation.Token, config.Ffb));
+    }
+
     case "torque":
     {
         if (arguments.Count < 1 || !int.TryParse(arguments[0], out int mm))
@@ -495,6 +508,9 @@ void PrintUsage()
           autocentre <s> [ms]
                              Raw mode: the wheel's own autocentre at strength 0..1
                              (device gain 40|n), default 10 s. For Console mode.
+          centrecheck [c]    Raw mode, hands off: where the wheel's autocentre and the
+                             bridge's spring each let the rim rest (pushed from each
+                             side), and the Ffb.SpringCentreTrim that aligns them.
           torque <m> [ms]    Raw mode: hold magnitude m (-127..127, + = right) through
                              the same force output 'run' uses.
           ffbdemo            Raw mode: slow sine torque through the full 'run' force

@@ -24,31 +24,46 @@ namespace X360WheelBridge.Ffb;
 ///    published on a change of 2 counts or more, at most 25 a second
 ///    (divided by Ffb.ConsoleSpringCount when the spring is stacked).
 ///    Source Autocentre: the wheel's own autocentre with device gain
-///    0x40 | round(ks x 63), at most 10 a second, only on change. The device
+///    0x40 | round(ks x 63), slewed like DeviceGain, only on change. The device
 ///    gain scales every force on the wheel, the on-wheel damper and friction
 ///    included (PROTOCOL.md 4.0.2).
+///    Source DeviceGain: springs at full, ks carried by the device gain,
+///    slew-limited (ConsoleGainSlewPerSec), at most one change per 30 ms.
 /// 4. Constant force: ConsoleDirectGain x the game's signed force high-passed
-///    at <see cref="DirectHighPassHz"/> (kerbs, snaps). Default 0: none.
+///    at <see cref="DirectHighPassHz"/> (kerbs, snaps), through a soft-knee
+///    deadband (ConsoleDirectDeadband) so small physics jitter is dropped. With
+///    ConsoleDirectChangeOnly, the change over the last 50 ms instead.
+/// 5. Optional (experimental) ConsoleSpringCentreLead: a constant push toward
+///    centre, -sign(rim) x lead x normalised load, faded in between rim 0.03
+///    and 0.08, gated on |force| (none on straights or in menus) and
+///    rate-limited. It uses only the rim position (~8 ms old),
+///    never the game's delayed sign.
 /// </remarks>
 public sealed class ConsoleForce
 {
     public const double IdleRampMs = 300.0;
     public const double EffectIntervalMs = 40.0;       // 25 a second
     public const int EffectMinCounts = 2;
-    public const double AutocentreIntervalMs = 100.0;  // 10 a second
     public const double DirectHighPassHz = 3.0;
     public const double CentreTrimLimit = 0.25;
     public const double DirectMinCounts = 2;
     public const double DirectIntervalMs = 1000.0 / 60;
-    public const double GainIntervalMs = 100.0;       // DeviceGain: 10 a second
-    public const int GainHysteresisSteps = 2;          // DeviceGain: smaller steps wait GainSettleMs
-    public const double GainSettleMs = 300.0;
+    public const double GainIntervalMs = 30.0;        // device gain: at most one change per 30 ms
+    public const double GainHoldSteps = 1.0;           // device gain: the target must move more than this to be followed
+    public const double ChangeWindowMs = 50.0;         // ConsoleDirectChangeOnly
+    public const double LeadFadeFrom = 0.03, LeadFadeTo = 0.08;
+    public const double LeadSlewPerSecond = 4.0;
+    public const double LeadLoadFrom = 0.05, LeadLoadTo = 0.15;
 
     private readonly FfbConfig _config;
     private bool _started;
     private double _load, _ks, _centre, _lowTau, _output;
     private double _lastEffectMs = double.NegativeInfinity, _lastAutocentreMs = double.NegativeInfinity;
-    private double _lastDirectMs = double.NegativeInfinity, _gainPendingSinceMs = double.NaN;
+    private double _lastDirectMs = double.NegativeInfinity, _gainKs = double.NaN, _lead;
+    private bool _gainFollowing;
+    private readonly Queue<(double Ms, double Tau)> _history = new();
+    private readonly Queue<double> _gainSends = new();
+    private double _nowMs;
 
     public ConsoleForce(FfbConfig config)
     {
@@ -73,12 +88,30 @@ public sealed class ConsoleForce
     /// <summary>Source Effect: the spring the wheel should play, or null.</summary>
     public ConditionBlock? Spring { get; private set; }
 
+    /// <summary>ConsoleSpringCentreLead's push of the last tick (part of <see cref="Output"/>).</summary>
+    public double Lead => _lead;
+
+    /// <summary>Device gain changes in the last second (DeviceGain, Autocentre sources).</summary>
+    public int GainStepsPerSecond
+    {
+        get
+        {
+            while (_gainSends.Count > 0 && _gainSends.Peek() <= _nowMs - 1000.0)
+                _gainSends.Dequeue();
+            return _gainSends.Count;
+        }
+    }
+
     /// <summary>Source Autocentre: the device-control byte to send (0x40-0x7F), or null before the first.</summary>
     public byte? AutocentreGain { get; private set; }
 
     public void Reset()
     {
-        _gainPendingSinceMs = double.NaN;
+        _gainKs = double.NaN;
+        _gainFollowing = false;
+        _lead = 0;
+        _history.Clear();
+        _gainSends.Clear();
         _lastDirectMs = double.NegativeInfinity;
         _started = false;
         _load = _ks = _centre = _lowTau = _output = 0;
@@ -94,6 +127,35 @@ public sealed class ConsoleForce
     /// <summary>Device control byte for the autocentre strength: 0x40 | round(ks x 63).</summary>
     public static byte AutocentreByte(double ks) =>
         (byte)(0x40 | (int)Math.Round(Math.Clamp(ks, 0, 1) * 63));
+
+    /// <summary>
+    /// Soft-knee deadband: sign(x) x max(0, |x| - d), with a quadratic knee
+    /// of width d/2 centred on d so the output has no step or kink.
+    /// </summary>
+    public static double SoftDeadband(double x, double d)
+    {
+        if (d <= 0)
+            return x;
+        double a = Math.Abs(x), k = d / 2;
+        double y = a <= d - k / 2 ? 0
+            : a >= d + k / 2 ? a - d
+            : (a - d + k / 2) * (a - d + k / 2) / (2 * k);
+        return Math.Sign(x) * y;
+    }
+
+    /// <summary>0 below <see cref="LeadFadeFrom"/>, 1 above <see cref="LeadFadeTo"/>, smoothstep between.</summary>
+    public static double LeadFade(double theta)
+    {
+        double u = Math.Clamp((Math.Abs(theta) - LeadFadeFrom) / (LeadFadeTo - LeadFadeFrom), 0, 1);
+        return u * u * (3 - 2 * u);
+    }
+
+    /// <summary>Centre lead's gate on the game's smoothed |force|: 0 below 0.05, 1 from 0.15, smoothstep between.</summary>
+    public static double LeadGate(double load)
+    {
+        double u = Math.Clamp((Math.Abs(load) - LeadLoadFrom) / (LeadLoadTo - LeadLoadFrom), 0, 1);
+        return u * u * (3 - 2 * u);
+    }
 
     /// <summary>
     /// One FFB tick. <paramref name="tau"/>: the game's force (sign ignored
@@ -138,12 +200,31 @@ public sealed class ConsoleForce
         else if (_config.ConsoleCentreTrackMs <= 0)
             _centre = 0;
 
-        PublishSpring(nowMs);
+        _nowMs = nowMs;
+        PublishSpring(nowMs, dt);
 
-        // Optional detail: the signed force, high-passed. Held until it moves
-        // by 2 counts and at most 60 times a second, to keep the radio quiet.
+        // Optional detail: the signed force, high-passed (or its change over
+        // 50 ms), through a soft deadband so only real transients pass.
         _lowTau = FfbEngine.LowPass(_lowTau, tau, DirectHighPassHz, dt);
-        double detail = Math.Clamp(gameActive ? (tau - _lowTau) * _config.ConsoleDirectGain : 0, -1, 1);
+        _history.Enqueue((nowMs, tau));
+        while (_history.Count > 1 && _history.ElementAt(1).Ms <= nowMs - ChangeWindowMs)
+            _history.Dequeue();
+        double transient = _config.ConsoleDirectChangeOnly ? tau - _history.Peek().Tau : tau - _lowTau;
+        double detail = gameActive ? SoftDeadband(transient, _config.ConsoleDirectDeadband) * _config.ConsoleDirectGain : 0;
+
+        // Optional self-aligning push toward centre, from the rim alone.
+        double leadWant = 0;
+        if (gameActive && _config.ConsoleSpringCentreLead > 0)
+        {
+            double norm = _config.ConsoleAutoGain ? Math.Min(1.0, _load / Scale.P95) : Math.Min(1.0, _load);
+            leadWant = -Math.Sign(theta) * _config.ConsoleSpringCentreLead * norm * LeadGate(_load) * LeadFade(theta);
+        }
+        double leadStep = LeadSlewPerSecond * dt;
+        _lead += Math.Clamp(leadWant - _lead, -leadStep, leadStep);
+        detail = Math.Clamp(detail + _lead, -1, 1);
+
+        // Held until it moves by 2 counts and at most 60 times a second, to
+        // keep the radio quiet.
         bool toZero = detail == 0 && _output != 0;
         if ((toZero || Math.Abs(detail - _output) * 127 >= DirectMinCounts) && nowMs - _lastDirectMs >= DirectIntervalMs)
         {
@@ -153,52 +234,24 @@ public sealed class ConsoleForce
         return _output;
     }
 
-    private void PublishSpring(double nowMs)
+    private void PublishSpring(double nowMs, double dt)
     {
         if (_config.ConsoleSpringSource == ConsoleSpringSource.DeviceGain)
         {
             // The springs stay at full strength (created once); the device
-            // gain carries ks, never below ConsoleGainFloor.
+            // gain carries ks, never below ConsoleGainFloor (1.0, i.e. never
+            // lowered, while the wheel's autocentre is on).
             var full = HybridForce.SpringBlock(127, _centre, _config.HybridSpringSaturation, _config);
             if (Spring is null || Math.Abs(full.Center - Spring.Value.Center) >= EffectMinCounts)
                 Spring = full;
-            byte target = AutocentreByte(Math.Max(_ks, _config.ConsoleGainFloor));
-            if (AutocentreGain is not { } sent)
-            {
-                AutocentreGain = target;
-                _lastAutocentreMs = nowMs;
-                return;
-            }
-            if (target == sent)
-            {
-                _gainPendingSinceMs = double.NaN;
-                return;
-            }
-            if (nowMs - _lastAutocentreMs < GainIntervalMs)
-                return;
-            // Hysteresis: a 1-step wobble waits until it has stood GainSettleMs.
-            if (Math.Abs(target - sent) < GainHysteresisSteps)
-            {
-                if (double.IsNaN(_gainPendingSinceMs))
-                    _gainPendingSinceMs = nowMs;
-                if (nowMs - _gainPendingSinceMs < GainSettleMs)
-                    return;
-            }
-            AutocentreGain = target;
-            _lastAutocentreMs = nowMs;
-            _gainPendingSinceMs = double.NaN;
+            PublishGain(Math.Max(_ks, _config.ConsoleGainFloorInUse), nowMs, dt);
             return;
         }
 
         if (_config.ConsoleSpringSource == ConsoleSpringSource.Autocentre)
         {
             Spring = null;
-            byte b = AutocentreByte(_ks);
-            if (b != AutocentreGain && nowMs - _lastAutocentreMs >= AutocentreIntervalMs)
-            {
-                AutocentreGain = b;
-                _lastAutocentreMs = nowMs;
-            }
+            PublishGain(_ks, nowMs, dt);
             return;
         }
 
@@ -217,10 +270,45 @@ public sealed class ConsoleForce
         _lastEffectMs = nowMs;
     }
 
-    /// <summary>For the status line: "cons ks 0.62 src effect p95 0.42 gain 2.4 | ".</summary>
-    public static string StatusText(double ks, ConsoleSpringSource source, LoadScale? scale = null) =>
+    /// <summary>
+    /// Device gain: the target is followed only once it has moved more than
+    /// one step from the value held, at ConsoleGainSlewPerSec at most (0 =
+    /// at once), and a changed byte goes out at most every 30 ms.
+    /// </summary>
+    private void PublishGain(double target, double nowMs, double dt)
+    {
+        target = Math.Clamp(target, 0, 1);
+        if (double.IsNaN(_gainKs))
+            _gainKs = target;
+        else
+        {
+            // Hold until the target is more than a step away, then follow it all the way.
+            if (Math.Abs(target - _gainKs) * 63 > GainHoldSteps)
+                _gainFollowing = true;
+            if (_gainFollowing)
+            {
+                double slew = _config.ConsoleGainSlewPerSec;
+                double step = slew > 0 ? slew * dt : double.PositiveInfinity;
+                _gainKs += Math.Clamp(target - _gainKs, -step, step);
+                if (_gainKs == target)
+                    _gainFollowing = false;
+            }
+        }
+        byte b = AutocentreByte(_gainKs);
+        if (AutocentreGain is null || (b != AutocentreGain && nowMs - _lastAutocentreMs >= GainIntervalMs))
+        {
+            if (AutocentreGain is not null)
+                _gainSends.Enqueue(nowMs);
+            AutocentreGain = b;
+            _lastAutocentreMs = nowMs;
+        }
+    }
+
+    /// <summary>For the status line: "cons ks 0.62 src effect p95 0.42 gain 2.4 gs 3/s | ".</summary>
+    public static string StatusText(double ks, ConsoleSpringSource source, LoadScale? scale = null, int? gainSteps = null) =>
         $"cons ks {ks:0.00} src {source.ToString().ToLowerInvariant()} " +
-        (scale is null ? "" : $"p95 {scale.P95:0.00} gain {scale.Gain:0.0} ") + "| ";
+        (scale is null ? "" : $"p95 {scale.P95:0.00} gain {scale.Gain:0.0} ") +
+        (gainSteps is { } gs ? $"gs {gs}/s " : "") + "| ";
 
     /// <summary>One-pole smoothing with time constant <paramref name="ms"/> (0 = none).</summary>
     private static double Smooth(double previous, double input, double ms, double dt)
