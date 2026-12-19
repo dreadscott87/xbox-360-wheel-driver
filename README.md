@@ -289,7 +289,11 @@ The settings that matter most:
 | `Ffb.RumbleMinFrequencyHz` | `15` | Periodic effects at or above this frequency count as texture. |
 | `Ffb.RumbleHighFrequencyHz` | `40` | Texture at or above this goes to the small motor, below it to the big one. |
 | `Ffb.RumbleImpactMaxMs` | `200` | Constant/ramp effects this short or shorter count as impacts (big motor). 0 = off. |
-| `Ffb.ShiftKick` | `true` | Raw effect mode: a jolt when a gear button is pressed, as the 360 wheel gave on gear changes: both rumble motors at `ShiftKickRumble` (200/255) for `ShiftKickMs` (60), plus a `ShiftKickForce` (0.25) constant-force pulse for 30 ms, alternating in sign each shift or, with `ShiftKickTowardCentre`, toward the centre. 0 force = rumble only. The rumble's start and end go out ahead of everything else, within `MaxPacketsPerSecond`; the pulse skips the rise and slew limits. |
+| `Ffb.ShiftKick` | `true` | Raw effect mode: a kick up through the gears and a clunk down. The gear comes from game telemetry when there is some (automatics too), else from the paddles (RB up, LB down). Each kick is logged (`kick up g3→g4`, `kick down g4→g3`, or `(paddle)`). The pulse pushes against the rim's side, so it reads as a jolt in the hands (alternating on a straight); it is added after the engine, outside the rise, slew and lead limits. While a kick's rumble plays, the texture rumble is held off, and its start and end go out ahead of everything else. |
+| `Ffb.UpshiftKickForce` / `UpshiftKickMs` | `0.6` / `60` | Upshift: a sharp jolt, a force pulse of this size for this long. 0 force = rumble only. Old names: `ShiftKickForce`. |
+| `Ffb.UpshiftKickRumble` / `UpshiftKickRumbleMs` | `255` / `80` | Upshift: the small (high) rumble motor. Old names: `ShiftKickRumble`, `ShiftKickMs`. |
+| `Ffb.DownshiftClunkForce` / `DownshiftClunkSecondForce` | `0.5` / `0.3` | Downshift: a double tap, the first then the second force, each `DownshiftClunkMs` (40) long with a `DownshiftClunkGapMs` (40) gap. |
+| `Ffb.DownshiftClunkRumble` / `DownshiftClunkRumbleMs` | `255` / `140` | Downshift: the big (deep) rumble motor, heavier and longer than the upshift. |
 | `Ffb.ShiftKickButtons` | `["LB", "RB"]` | The gear buttons, by `Pad.Buttons` names (the paddles by default). |
 | `Ffb.Impact` | `true` | A rumble burst at `ImpactRumble` (255) for `ImpactMs` (80) when the game's force jumps by more than `ImpactThreshold` (0.25) within 30 ms (kerbs, hits), at most one per 150 ms. Separate from `RumbleImpactMaxMs`, which only picks out a game's own short effects; EVO sends one constant force, so a step in it is the only sign of a kerb. |
 | `Ffb.RumbleFloorPercent` | `40` | Any rumble is lifted to at least this level: 25% alone is not felt on the wheel, 50% is. |
@@ -399,6 +403,7 @@ line, and everything else carries on.
 | `Telemetry.Enabled` | `true` | Read telemetry when a supported game runs (raw effect mode). |
 | `Telemetry.GearShifts` | `true` | `Ffb.ShiftKick` on a gear change between forward gears seen in telemetry, instead of on the paddles. |
 | `Telemetry.RevBuzz` | `false` | Small rumble motor rising from `RevBuzzFrom` (0.92) of the max rpm to `RevBuzzLevel` (140 of 255) at the limiter. Unverified. |
+| `Telemetry.SpeedWeight` | `true` | Power steering: with telemetry speed, the spring's floor (`ConsoleBase`) and the on-wheel damper are scaled from `LowSpeedWeight` (0.35) at a standstill, rising smoothly from `SpeedLightKmh` (10) to full at `SpeedFullKmh` (80). The damper changes go to the wheel only on a step of 0.05, at most 5/s. Status: `spd 45 wt 0.71`. No telemetry: unchanged. |
 | `Telemetry.KerbRumble` | `false` | Small rumble motor from the game's `kerbVibration` (0–1), up to `KerbRumbleLevel` (200). Unverified. |
 
 ## Tested on

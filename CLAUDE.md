@@ -119,8 +119,13 @@ if present, retried every 2 s, new data by packetId, off for the session
 after 10 implausible packets. A forward-gear change fires the shift kick and
 suppresses the paddle kick; `RevBuzz`/`KerbRumble` are off by default. None
 of it has run against a game yet.
-`Ffb.ShiftKick` (gear paddles LB/RB: rumble 200 for 60 ms + a 0.25 force
-pulse for 30 ms) and `Ffb.Impact` (|Δτ| > 0.25 in 30 ms: rumble 255 for 80 ms)
+`Ffb.ShiftKick`: upshift kick (0.6 for 60 ms, small motor 255 for 80 ms)
+and downshift clunk (taps 0.5/0.3 of 40 ms with a 40 ms gap, big motor 255
+for 140 ms), against the rim's side, from telemetry or the paddles (RB up,
+LB down), logged per kick; the kick's rumble replaces the texture while it
+plays; old `ShiftKick*` names alias the upshift. `Telemetry.SpeedWeight`
+scales ConsoleBase and the damper by speed (0.35 at rest, full from 80 km/h,
+damper sent on ≥0.05 at ≤5/s). `Ffb.Impact` (|Δτ| > 0.25 in 30 ms: rumble 255 for 80 ms)
 live in `Ffb/KickEffects.cs`; their rumble edges are urgent in the scheduler.
 `Ffb.WheelDamperCount` / `ConsoleSpringCount` (1–3) stack identical
 effects (dampers 2, 9, 10; springs 7, 11, 12; at most 16 slots), in case the

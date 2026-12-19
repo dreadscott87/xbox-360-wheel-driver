@@ -1,5 +1,14 @@
 namespace X360WheelBridge.Telemetry;
 
+/// <summary>A gear change between forward gears, in raw gears (2 = 1st).</summary>
+public readonly record struct GearShift(int From, int To)
+{
+    public bool Up => To > From;
+
+    /// <summary>For the log: "kick up g3→g4" (display gears).</summary>
+    public string LogText => $"kick {(Up ? "up" : "down")} g{From - 1}\u2192g{To - 1}";
+}
+
 /// <summary>
 /// What the bridge does with telemetry: gear shifts (for the shift kick, so
 /// automatic gearboxes get it too), and the optional rev-limit buzz and kerb
@@ -18,28 +27,27 @@ public sealed class TelemetryEffects
     public long Shifts { get; private set; }
 
     /// <summary>
-    /// One tick with the current sample (null = no telemetry). True when the
-    /// gear changed between two forward gears (both raw gear 2 or more): a
-    /// shift, up or down. Into or out of neutral or reverse is not.
+    /// One tick with the current sample (null = no telemetry). The shift
+    /// when the gear changed between two forward gears (both raw gear 2 or
+    /// more), up or down; into or out of neutral or reverse is not one.
     /// </summary>
-    public bool Update(TelemetrySample? sample)
+    public GearShift? Update(TelemetrySample? sample)
     {
         if (sample is null)
         {
             ReportsGears = false;
             _lastGear = -1;
-            return false;
+            return null;
         }
         ReportsGears = _config.GearShifts;
-        int gear = sample.Gear;
-        bool shift = _lastGear >= 2 && gear >= 2 && gear != _lastGear;
+        int gear = sample.Gear, last = _lastGear;
         _lastGear = gear;
-        if (shift && _config.GearShifts)
+        if (last >= 2 && gear >= 2 && gear != last && _config.GearShifts)
         {
             Shifts++;
-            return true;
+            return new GearShift(last, gear);
         }
-        return false;
+        return null;
     }
 
     /// <summary>Small-motor level 0-255: the rev buzz and kerb rumble (when on), the louder wins.</summary>

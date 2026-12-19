@@ -3,16 +3,23 @@ using X360WheelBridge.VirtualPad;
 namespace X360WheelBridge.Ffb;
 
 /// <summary>
-/// One-shot jolts the bridge adds on its own: Ffb.ShiftKick (a gear paddle
-/// press) and Ffb.Impact (a sudden step in the game's force, such as a kerb).
-/// Pure; the run loop calls it every tick and adds what it returns.
+/// One-shot jolts the bridge adds on its own: gear shifts (Ffb.ShiftKick)
+/// and Ffb.Impact (a sudden step in the game's force, such as a kerb).
+/// Pure; the run loop calls it every tick and adds what it returns, after
+/// the engine, so no slew, rise or lead limit touches the pulse.
 /// </summary>
 /// <remarks>
-/// ShiftKick: on a press of a gear button (Ffb.ShiftKickButtons, default
-/// LB/RB = the paddles) both rumble motors run at ShiftKickRumble for
-/// ShiftKickMs, and, with ShiftKickForce above 0, a constant-force pulse of
-/// that size plays for <see cref="PulseMs"/>: toward the centre
-/// (ShiftKickTowardCentre) or alternating in sign from one shift to the next.
+/// Upshift kick: a sharp jolt, a force pulse of UpshiftKickForce for
+/// UpshiftKickMs, plus the small (high) motor at UpshiftKickRumble for
+/// UpshiftKickRumbleMs. Downshift clunk: heavier and lower, the big (deep)
+/// motor at DownshiftClunkRumble for DownshiftClunkRumbleMs, plus a double
+/// tap: DownshiftClunkForce for DownshiftClunkMs, a DownshiftClunkGapMs gap,
+/// then DownshiftClunkSecondForce for DownshiftClunkMs. The pulse pushes
+/// against the rim's side (-sign(steering)), so it reads as a jolt in the
+/// hands; within +-0.01 of the centre it alternates from shift to shift.
+/// The shift comes from telemetry (the real gear, automatics too) or, with
+/// no telemetry, from the paddles: RB up, LB down (another
+/// Ffb.ShiftKickButtons button counts as up).
 ///
 /// Impact: |tau(now) - tau(30 ms ago)| above Ffb.ImpactThreshold fires both
 /// motors at ImpactRumble for ImpactMs, at most once per
@@ -22,15 +29,17 @@ namespace X360WheelBridge.Ffb;
 /// </remarks>
 public sealed class KickEffects
 {
-    public const double PulseMs = 30.0;
+    public const ushort UpButton = 0x0200;     // RB, the right paddle
+    public const ushort DownButton = 0x0100;   // LB, the left paddle
+    public const double CentreBand = 0.01;
     public const double ImpactWindowMs = 30.0;
     public const double ImpactCooldownMs = 150.0;
 
     private readonly FfbConfig _config;
     private readonly ushort _gearMask;
     private ushort _lastButtons;
-    private double _shiftRumbleUntil = double.NegativeInfinity;
-    private double _pulseUntil = double.NegativeInfinity;
+    private double _shiftStartMs = double.NegativeInfinity;
+    private bool _shiftUp;
     private double _pulseSign = 1;
     private double _impactUntil = double.NegativeInfinity;
     private double _lastImpactMs = double.NegativeInfinity;
@@ -49,14 +58,19 @@ public sealed class KickEffects
     public long Shifts { get; private set; }
     public long Impacts { get; private set; }
 
-    /// <summary>The (debounced) wheel buttons this tick. A new press of a gear button starts a kick.</summary>
-    public void OnButtons(ushort buttons, double nowMs, double steering)
+    /// <summary>
+    /// The (debounced) wheel buttons this tick. A new press of a gear button
+    /// starts a kick: true = up, false = down, null = none.
+    /// </summary>
+    public bool? OnButtons(ushort buttons, double nowMs, double steering)
     {
         ushort pressed = (ushort)(buttons & ~_lastButtons & _gearMask);
         _lastButtons = buttons;
-        if (pressed == 0 || SuppressPaddles)
-            return;
-        Shift(nowMs, steering);
+        if (pressed == 0 || SuppressPaddles || !_config.ShiftKick)
+            return null;
+        bool up = (pressed & DownButton) == 0 || (pressed & UpButton) != 0;
+        Shift(up, nowMs, steering);
+        return up;
     }
 
     /// <summary>
@@ -66,20 +80,25 @@ public sealed class KickEffects
     /// </summary>
     public bool SuppressPaddles { get; set; }
 
-    /// <summary>A gear change (from a paddle, or from telemetry): starts the kick.</summary>
-    public void Shift(double nowMs, double steering)
+    /// <summary>A gear change (from a paddle, or from telemetry): starts the upshift kick or the downshift clunk.</summary>
+    public void Shift(bool up, double nowMs, double steering)
     {
         if (!_config.ShiftKick)
             return;
         Shifts++;
-        _shiftRumbleUntil = nowMs + _config.ShiftKickMs;
-        if (_config.ShiftKickForce > 0)
-        {
-            _pulseSign = _config.ShiftKickTowardCentre
-                ? (steering > 0.02 ? -1 : steering < -0.02 ? 1 : -_pulseSign)
-                : -_pulseSign;
-            _pulseUntil = nowMs + PulseMs;
-        }
+        _shiftUp = up;
+        _shiftStartMs = nowMs;
+        _pulseSign = Math.Abs(steering) >= CentreBand ? -Math.Sign(steering) : -_pulseSign;
+    }
+
+    /// <summary>True from a kick's start until its rumble and pulse are over.</summary>
+    public bool KickActive(double nowMs)
+    {
+        double t = nowMs - _shiftStartMs;
+        double length = _shiftUp
+            ? Math.Max(_config.UpshiftKickRumbleMs, _config.UpshiftKickMs)
+            : Math.Max(_config.DownshiftClunkRumbleMs, 2 * _config.DownshiftClunkMs + _config.DownshiftClunkGapMs);
+        return t >= 0 && t < length;
     }
 
     /// <summary>The game's force this FFB tick (wheel frame). A big step starts an impact burst.</summary>
@@ -102,23 +121,42 @@ public sealed class KickEffects
         }
     }
 
-    /// <summary>Rumble level now, 0-255 on both motors (0 = none).</summary>
-    public byte Rumble(double nowMs)
+    /// <summary>Rumble now, 0-255 per motor (0 = none): the shift's own motor, the impact on both, the louder wins.</summary>
+    public (byte Small, byte Big) Rumble(double nowMs)
     {
-        int level = 0;
-        if (nowMs < _shiftRumbleUntil) level = Math.Max(level, _config.ShiftKickRumble);
-        if (nowMs < _impactUntil) level = Math.Max(level, _config.ImpactRumble);
-        return (byte)Math.Clamp(level, 0, 255);
+        int small = 0, big = 0;
+        double t = nowMs - _shiftStartMs;
+        if (t >= 0)
+        {
+            if (_shiftUp && t < _config.UpshiftKickRumbleMs) small = _config.UpshiftKickRumble;
+            if (!_shiftUp && t < _config.DownshiftClunkRumbleMs) big = _config.DownshiftClunkRumble;
+        }
+        if (nowMs < _impactUntil)
+        {
+            small = Math.Max(small, _config.ImpactRumble);
+            big = Math.Max(big, _config.ImpactRumble);
+        }
+        return ((byte)Math.Clamp(small, 0, 255), (byte)Math.Clamp(big, 0, 255));
     }
 
-    /// <summary>Constant-force pulse to add now (0 outside a pulse).</summary>
-    public double Force(double nowMs) =>
-        nowMs < _pulseUntil ? _pulseSign * _config.ShiftKickForce : 0.0;
+    /// <summary>Constant-force pulse to add now (0 outside a pulse): one tap up, a double tap down.</summary>
+    public double Force(double nowMs)
+    {
+        double t = nowMs - _shiftStartMs;
+        if (t < 0)
+            return 0;
+        if (_shiftUp)
+            return t < _config.UpshiftKickMs ? _pulseSign * _config.UpshiftKickForce : 0;
+        int tap = _config.DownshiftClunkMs, gap = _config.DownshiftClunkGapMs;
+        if (t < tap) return _pulseSign * _config.DownshiftClunkForce;
+        if (t >= tap + gap && t < 2 * tap + gap) return _pulseSign * _config.DownshiftClunkSecondForce;
+        return 0;
+    }
 
     public void Reset()
     {
         _lastButtons = 0;
-        _shiftRumbleUntil = _pulseUntil = _impactUntil = double.NegativeInfinity;
+        _shiftStartMs = _impactUntil = double.NegativeInfinity;
         _history.Clear();
     }
 }

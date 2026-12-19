@@ -632,21 +632,30 @@ public sealed class RawBackend : IWheelBackend
         // Game rumble from the virtual pad (Pad.ForwardRumble): the louder wins.
         s = Math.Max(s, _externalSmall);
         b = Math.Max(b, _externalBig);
-        // Ffb.ShiftKick / Ffb.Impact: absolute levels, not scaled by RumbleGain.
-        byte kick = _kickRumble;
         s = Math.Max(s, _telemetrySmall);
-        s = Math.Max(s, kick);
-        b = Math.Max(b, kick);
+        // Ffb.ShiftKick / Ffb.Impact: absolute levels, not scaled by
+        // RumbleGain. While a kick plays it is all the motors do (the
+        // texture is held off), so the kick's own motor pattern is felt.
+        int kick = _kickRumble;
+        if (kick != 0)
+        {
+            s = (byte)(kick & 0xFF);
+            b = (byte)(kick >> 8);
+        }
         bool kickEdge = kick != _kickSent;
         _kickSent = kick;
         SendRumble(s, b, urgent: kickEdge);
     }
 
-    private volatile byte _kickRumble;
-    private byte _kickSent;
+    private volatile int _kickRumble;
+    private int _kickSent;
 
-    /// <summary>Shift kick / impact rumble on both motors (0 = none), combined on the next <see cref="SetRumble"/>; its start and end go out first.</summary>
-    public void SetKickRumble(byte level) => _kickRumble = level;
+    /// <summary>
+    /// Shift kick / impact rumble per motor (both 0 = none), applied on the
+    /// next <see cref="SetRumble"/> in place of the texture; its start and end
+    /// go out ahead of everything else.
+    /// </summary>
+    public void SetKickRumble(byte small, byte big) => _kickRumble = small | (big << 8);
 
     private volatile byte _telemetrySmall;
 

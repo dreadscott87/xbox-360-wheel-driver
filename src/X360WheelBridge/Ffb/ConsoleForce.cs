@@ -126,8 +126,11 @@ public sealed class ConsoleForce
     }
 
     /// <summary>ks for a smoothed load: base + gain x load, clamped to 0..1.</summary>
-    public static double Stiffness(double load, FfbConfig config) =>
-        Math.Clamp(config.ConsoleBase + config.ConsoleGain * Math.Abs(load), 0, 1);
+    public static double Stiffness(double load, FfbConfig config, double baseScale = 1.0) =>
+        Math.Clamp(config.ConsoleBase * baseScale + config.ConsoleGain * Math.Abs(load), 0, 1);
+
+    /// <summary>Telemetry speed weight on ConsoleBase (1 = unchanged; see Telemetry/SpeedWeight).</summary>
+    public double BaseScale { get; set; } = 1.0;
 
     /// <summary>Device control byte for the autocentre strength: 0x40 | round(ks x 63).</summary>
     public static byte AutocentreByte(double ks) =>
@@ -183,7 +186,7 @@ public sealed class ConsoleForce
         {
             _started = true;
             _load = gameActive ? abs : 0;
-            _ks = gameActive ? Stiffness(_load, _config) : _config.ConsoleBase;
+            _ks = gameActive ? Stiffness(_load, _config, BaseScale) : _config.ConsoleBase * BaseScale;
             _lowTau = tau;
         }
 
@@ -195,11 +198,11 @@ public sealed class ConsoleForce
                 // Learn the high end of the load only while driving.
                 if (_load > _config.HybridFadeBelow)
                     Scale.Update(_load, dt);
-                _ks = Scale.Stiffness(_load, _config.ConsoleBase);
+                _ks = Scale.Stiffness(_load, _config.ConsoleBase * BaseScale);
             }
             else
             {
-                _ks = Stiffness(_load, _config);
+                _ks = Stiffness(_load, _config, BaseScale);
             }
         }
         else
@@ -207,7 +210,7 @@ public sealed class ConsoleForce
             // Menus: back to the base strength over 300 ms, no load memory.
             _load = 0;
             double step = dt * 1000.0 / IdleRampMs;
-            _ks += Math.Clamp(Math.Clamp(_config.ConsoleBase, 0, 1) - _ks, -step, step);
+            _ks += Math.Clamp(Math.Clamp(_config.ConsoleBase * BaseScale, 0, 1) - _ks, -step, step);
         }
 
         if (_config.ConsoleCentreTrackMs > 0 && gameActive)

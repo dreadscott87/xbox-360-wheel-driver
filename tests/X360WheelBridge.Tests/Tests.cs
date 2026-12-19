@@ -1883,40 +1883,52 @@ Console.WriteLine("Shift kick and impact bursts");
 {
     const ushort LB = 0x0100, RB = 0x0200, A = 0x1000;
     var kc = new FfbConfig();
-    Check("defaults: shift kick on, 200 for 60 ms, force 0.25; impact on, 0.25 -> 255 for 80 ms",
-        kc.ShiftKick && kc.ShiftKickRumble == 200 && kc.ShiftKickMs == 60 && kc.ShiftKickForce == 0.25
+    Check("defaults: upshift 0.6 for 60 ms + small 255 for 80 ms; clunk 0.5/40, gap 40, 0.3/40 + big 255 for 140 ms; impact 0.25 -> 255 for 80 ms",
+        kc.ShiftKick && kc.UpshiftKickForce == 0.6 && kc.UpshiftKickMs == 60 && kc.UpshiftKickRumble == 255 && kc.UpshiftKickRumbleMs == 80
+        && kc.DownshiftClunkForce == 0.5 && kc.DownshiftClunkMs == 40 && kc.DownshiftClunkGapMs == 40 && kc.DownshiftClunkSecondForce == 0.3
+        && kc.DownshiftClunkRumble == 255 && kc.DownshiftClunkRumbleMs == 140
         && kc.Impact && kc.ImpactThreshold == 0.25 && kc.ImpactRumble == 255 && kc.ImpactMs == 80, "");
     var k = new KickEffects(kc, LB | RB);
     k.OnButtons(0, 0, 0);
-    k.OnButtons(A, 10, 0);
-    Check("a non-gear button: no kick", k.Rumble(11) == 0 && k.Force(11) == 0, "");
-    k.OnButtons(A | RB, 20, 0);
-    Check("paddle press: rumble 200 at once", k.Rumble(20) == 200 && k.Rumble(79) == 200, $"{k.Rumble(20)}");
-    Check("... over after 60 ms", k.Rumble(80) == 0, $"{k.Rumble(80)}");
-    double f1 = k.Force(25);
-    Check("... with a 0.25 force pulse for 30 ms", Math.Abs(f1) == 0.25 && k.Force(50) == 0, $"{f1} then {k.Force(50)}");
-    k.OnButtons(A | RB, 30, 0);
-    Check("held paddle: one kick only", k.Shifts == 1, $"{k.Shifts}");
+    Check("a non-gear button: no kick", k.OnButtons(A, 10, 0) is null && k.Rumble(11) == (0, 0) && k.Force(11) == 0, "");
+    Check("RB press: an upshift", k.OnButtons(A | RB, 20, 0.3) == true, "");
+    Check("upshift: small motor 255 for 80 ms, big off", k.Rumble(20) == (255, 0) && k.Rumble(99) == (255, 0) && k.Rumble(100) == (0, 0), $"{k.Rumble(20)}");
+    Check("upshift: a 0.6 pulse for 60 ms against the rim's side (rim right -> left)", k.Force(25) == -0.6 && k.Force(79) == -0.6 && k.Force(80) == 0, $"{k.Force(25)}");
+    Check("held paddle: one kick only", k.OnButtons(A | RB, 30, 0.3) is null && k.Shifts == 1, $"{k.Shifts}");
     k.OnButtons(A, 200, 0);
-    k.OnButtons(A | LB, 300, 0);
-    Check("next shift: the pulse alternates", k.Shifts == 2 && k.Force(305) == -f1, $"{k.Force(305)}");
-
-    var toward = new KickEffects(new FfbConfig { ShiftKickTowardCentre = true }, LB | RB);
-    toward.OnButtons(RB, 0, 0.4);
-    Check("toward centre: rim right -> pulse left", toward.Force(1) < 0, $"{toward.Force(1)}");
+    Check("LB press: a downshift", k.OnButtons(A | LB, 300, -0.3) == false, "");
+    Check("clunk: big motor 255 for 140 ms, small off", k.Rumble(300) == (0, 255) && k.Rumble(439) == (0, 255) && k.Rumble(440) == (0, 0), $"{k.Rumble(300)}");
+    Check("clunk: double tap 0.5 (40 ms), gap (40 ms), 0.3 (40 ms), rim left -> push right",
+        k.Force(300) == 0.5 && k.Force(339) == 0.5 && k.Force(340) == 0 && k.Force(379) == 0 && k.Force(380) == 0.3 && k.Force(419) == 0.3 && k.Force(420) == 0,
+        $"{k.Force(300)} {k.Force(350)} {k.Force(390)} {k.Force(425)}");
+    Check("kick active for its whole length", k.KickActive(300) && k.KickActive(439) && !k.KickActive(441), "");
+    var straight = new KickEffects(kc, LB | RB);
+    straight.Shift(true, 0, 0.005);
+    double s1 = straight.Force(1);
+    straight.Shift(true, 500, -0.004);
+    Check("on a straight (|rim| < 0.01) the pulse alternates", s1 != 0 && straight.Force(501) == -s1, $"{s1} then {straight.Force(501)}");
     var off = new KickEffects(new FfbConfig { ShiftKick = false }, LB | RB);
     off.OnButtons(RB, 0, 0);
-    Check("ShiftKick false: nothing", off.Rumble(1) == 0 && off.Force(1) == 0, "");
-    var rumbleOnly = new KickEffects(new FfbConfig { ShiftKickForce = 0 }, LB | RB);
+    off.Shift(true, 0, 0);
+    Check("ShiftKick false: nothing", off.Rumble(1) == (0, 0) && off.Force(1) == 0, "");
+    var rumbleOnly = new KickEffects(new FfbConfig { UpshiftKickForce = 0 }, LB | RB);
     rumbleOnly.OnButtons(RB, 0, 0);
-    Check("ShiftKickForce 0: rumble only", rumbleOnly.Rumble(1) == 200 && rumbleOnly.Force(1) == 0, "");
+    Check("UpshiftKickForce 0: rumble only", rumbleOnly.Rumble(1).Small == 255 && rumbleOnly.Force(1) == 0, "");
     Check("default gear buttons are LB and RB", KickEffects.GearMask(new FfbConfig()) == (LB | RB) && KickEffects.GearMask(new FfbConfig { ShiftKickButtons = new() { "A" } }) == A, "");
+    var custom = new KickEffects(kc, A);
+    Check("another gear button counts as up", custom.OnButtons(A, 0, 0) == true, "");
+
+    // Old names are aliases for the upshift values.
+    var alias = System.Text.Json.JsonSerializer.Deserialize<AppConfig>("{ \"Ffb\": { \"ShiftKickRumble\": 200, \"ShiftKickMs\": 100, \"ShiftKickForce\": 0.45 } }", AppConfig.Options)!;
+    Check("ShiftKickRumble/Ms/Force set the upshift rumble, rumble length and force",
+        alias.Ffb.UpshiftKickRumble == 200 && alias.Ffb.UpshiftKickRumbleMs == 100 && alias.Ffb.UpshiftKickForce == 0.45, "");
+    Check("the old names are not written back", !System.Text.Json.JsonSerializer.Serialize(new AppConfig(), AppConfig.Options).Contains("ShiftKickForce"), "");
 
     // Impact: a step of 0.4 within 30 ms fires; a slow ramp of the same size does not.
     var imp = new KickEffects(kc, 0);
     for (int i = 0; i <= 20; i++) imp.OnGameForce(0.1, i * 5);
     imp.OnGameForce(0.5, 105);
-    Check("a 0.4 step: impact burst 255", imp.Impacts == 1 && imp.Rumble(106) == 255 && imp.Rumble(184) == 255 && imp.Rumble(186) == 0, $"{imp.Impacts}");
+    Check("a 0.4 step: impact burst 255", imp.Impacts == 1 && imp.Rumble(106) == (255, 255) && imp.Rumble(184) == (255, 255) && imp.Rumble(186) == (0, 0), $"{imp.Impacts}");
     var ramp = new KickEffects(kc, 0);
     for (int i = 0; i <= 200; i++) ramp.OnGameForce(0.1 + 0.4 * i / 200.0, i * 5);
     Check("the same change over a second: no impact", ramp.Impacts == 0, $"{ramp.Impacts}");
@@ -2302,26 +2314,28 @@ Console.WriteLine("Telemetry: physics page parsing, gear shifts, sanity rejectio
     // Gear shifts.
     var te = new X360WheelBridge.Telemetry.TelemetryEffects(new TelemetryConfig());
     X360WheelBridge.Telemetry.TelemetrySample G(int g) => s0 with { Gear = g };
-    Check("first sample: no shift", !te.Update(G(2)), "");
-    Check("1st -> 2nd: shift", te.Update(G(3)) && te.ReportsGears, "");
-    Check("same gear: no shift", !te.Update(G(3)), "");
-    Check("2nd -> 1st: shift (down)", te.Update(G(2)), "");
-    Check("1st -> N: no shift", !te.Update(G(1)), "");
-    Check("N -> 1st: no shift", !te.Update(G(2)), "");
-    Check("R: no shift", !te.Update(G(0)) && !te.Update(G(2)), "");
-    Check("telemetry gone: gears not reported (paddles back)", !te.Update(null) && !te.ReportsGears, "");
-    Check("after a gap: no shift on the first sample", !te.Update(G(5)), "");
+    Check("first sample: no shift", te.Update(G(2)) is null, "");
+    var up12 = te.Update(G(3));
+    Check("1st -> 2nd: an upshift, logged as g1→g2", up12 is { Up: true } u && u.LogText == "kick up g1\u2192g2" && te.ReportsGears, $"{up12}");
+    Check("same gear: no shift", te.Update(G(3)) is null, "");
+    var dn = te.Update(G(2));
+    Check("2nd -> 1st: a downshift, logged as g2→g1", dn is { Up: false } d2 && d2.LogText == "kick down g2\u2192g1", $"{dn}");
+    Check("1st -> N: no shift", te.Update(G(1)) is null, "");
+    Check("N -> 1st: no shift", te.Update(G(2)) is null, "");
+    Check("R: no shift", te.Update(G(0)) is null && te.Update(G(2)) is null, "");
+    Check("telemetry gone: gears not reported (paddles back)", te.Update(null) is null && !te.ReportsGears, "");
+    Check("after a gap: no shift on the first sample", te.Update(G(5)) is null, "");
     var teOff = new X360WheelBridge.Telemetry.TelemetryEffects(new TelemetryConfig { GearShifts = false });
-    Check("GearShifts off: never", !teOff.Update(G(2)) && !teOff.Update(G(3)) && !teOff.ReportsGears, "");
+    Check("GearShifts off: never", teOff.Update(G(2)) is null && teOff.Update(G(3)) is null && !teOff.ReportsGears, "");
 
     // Kick suppression.
     var kc = new FfbConfig { ShiftKick = true };
     var kick = new KickEffects(kc, 0x0100);
     kick.SuppressPaddles = true;
     kick.OnButtons(0x0100, 0, 0);
-    Check("paddle suppressed while telemetry reports gears", kick.Shifts == 0 && kick.Rumble(10) == 0, "");
-    kick.Shift(100, 0);
-    Check("telemetry shift fires the kick", kick.Shifts == 1 && kick.Rumble(110) == kc.ShiftKickRumble, "");
+    Check("paddle suppressed while telemetry reports gears", kick.Shifts == 0 && kick.Rumble(10) == (0, 0), "");
+    kick.Shift(true, 100, 0);
+    Check("telemetry shift fires the kick", kick.Shifts == 1 && kick.Rumble(110).Small == kc.UpshiftKickRumble, "");
     kick.SuppressPaddles = false;
     kick.OnButtons(0, 200, 0); kick.OnButtons(0x0100, 210, 0);
     Check("paddles kick again without telemetry", kick.Shifts == 2, "");
@@ -2334,6 +2348,47 @@ Console.WriteLine("Telemetry: physics page parsing, gear shifts, sanity rejectio
     Check("rev buzz: full at the max", X360WheelBridge.Telemetry.TelemetryEffects.Rumble(s0 with { Rpm = 8000, KerbVibration = 0 }, tc) == tc.RevBuzzLevel, "");
     Check("kerb rumble from kerbVibration", X360WheelBridge.Telemetry.TelemetryEffects.Rumble(s0 with { Rpm = 1000, KerbVibration = 0.5f }, tc) == 100, "");
     Check("status text", X360WheelBridge.Telemetry.TelemetryEffects.StatusText("evo", s0) == "tel evo g4 6200rpm | ", X360WheelBridge.Telemetry.TelemetryEffects.StatusText("evo", s0));
+}
+
+Console.WriteLine();
+Console.WriteLine("Speed weight (power steering)");
+{
+    var tcfg = new TelemetryConfig();
+    Check("defaults: on, 10-80 km/h, 0.35 at a standstill", tcfg.SpeedWeight && tcfg.SpeedLightKmh == 10 && tcfg.SpeedFullKmh == 80 && tcfg.LowSpeedWeight == 0.35, "");
+    Near("0 km/h: 0.35", X360WheelBridge.Telemetry.SpeedWeight.Weight(0, 10, 80, 0.35), 0.35, 1e-12);
+    Near("10 km/h: still 0.35", X360WheelBridge.Telemetry.SpeedWeight.Weight(10, 10, 80, 0.35), 0.35, 1e-12);
+    Near("45 km/h (midpoint): 0.675", X360WheelBridge.Telemetry.SpeedWeight.Weight(45, 10, 80, 0.35), 0.675, 1e-12);
+    Near("80 km/h and above: full", X360WheelBridge.Telemetry.SpeedWeight.Weight(200, 10, 80, 0.35), 1, 1e-12);
+    var sw = new X360WheelBridge.Telemetry.SpeedWeight(tcfg);
+    Check("no telemetry: factor 1, nothing published", !sw.Update(null, 0) && sw.Factor == 1 && sw.DamperScale == 1 && sw.SpeedKmh is null, "");
+    int pubs = 0; double lastPub = double.NegativeInfinity, minGap = double.PositiveInfinity, maxStep = 0, prevScale = 1;
+    sw.Update(0, 0); pubs++; lastPub = 0; prevScale = sw.DamperScale;
+    for (int i = 1; i <= 1000; i++)
+    {
+        double ms = i * 5.0, v = 100 * i / 1000.0;   // 0 -> 100 km/h over 5 s
+        if (sw.Update(v, ms)) { pubs++; minGap = Math.Min(minGap, ms - lastPub); lastPub = ms; maxStep = Math.Max(maxStep, Math.Abs(sw.DamperScale - prevScale)); prevScale = sw.DamperScale; }
+    }
+    Check("damper scale published at most 5/s", minGap >= 200 - 1e-9, $"{minGap:0} ms, {pubs} publishes");
+    Check("... and reaches full at speed", sw.DamperScale == 1 && sw.Factor == 1, $"{sw.DamperScale}");
+    var small = new X360WheelBridge.Telemetry.SpeedWeight(tcfg);
+    small.Update(45, 0); double held = small.DamperScale;
+    small.Update(46, 1000);
+    Check("a change under 0.05 is not sent", small.DamperScale == held, "");
+    small.Update(null, 2000);
+    Check("telemetry gone: back to full", small.DamperScale == 1 && small.Factor == 1, "");
+    var swOff = new X360WheelBridge.Telemetry.SpeedWeight(new TelemetryConfig { SpeedWeight = false });
+    swOff.Update(0, 0);
+    Check("off: no speed weight", swOff.Factor == 1 && swOff.SpeedKmh is null, "");
+    Check("status text", X360WheelBridge.Telemetry.SpeedWeight.StatusText(45, 0.71) == "spd 45 wt 0.71 | ", "");
+    // ConsoleBase scaled.
+    var cb = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleBase = 0.2, ConsoleAutoGain = false, ConsoleSmoothMs = 0, ConsoleGain = 1, ConsoleSpringCentreLead = 0 }) { BaseScale = 0.35 };
+    cb.Update(0, 0, true, 0.01, 0);
+    Near("ConsoleBase at standstill: 0.2 x 0.35", cb.Ks, 0.07, 1e-9);
+    // Damper block scaled on the wheel.
+    var dsent = new List<byte[]>();
+    var dfx = new EffectForceOutput(p => dsent.Add(p), new FfbConfig { Mode = FfbMode.Console, WheelDamper = 1.0, WheelDamperCount = 2, WheelFriction = 0 });
+    dfx.SetWheelDamperScale(0.35);
+    Check("damper block at 0.35 of WheelDamper", dfx.WheelDamperBlock is { } db && db == ConditionBlock.Symmetric(0.35), $"{dfx.WheelDamperBlock}");
 }
 
 Console.WriteLine();

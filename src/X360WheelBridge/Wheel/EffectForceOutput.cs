@@ -157,6 +157,20 @@ public sealed class EffectForceOutput
             _wheelFriction.Desired = ConditionBlock.Symmetric(config.WheelFriction);
     }
 
+    /// <summary>
+    /// Telemetry speed weight: the on-wheel damper (and its copies) at
+    /// Ffb.WheelDamper x <paramref name="scale"/>. Nothing when the damper is
+    /// off. The caller limits how often this changes.
+    /// </summary>
+    public void SetWheelDamperScale(double scale)
+    {
+        if (_config.WheelDamperInUse <= 0)
+            return;
+        _wheelDamper.Desired = ConditionBlock.Symmetric(_config.WheelDamperInUse * Math.Clamp(scale, 0, 1));
+        foreach (var copy in _damperCopies)
+            copy.Desired = _wheelDamper.Desired;
+    }
+
     /// <summary>The bridge's own on-wheel damper (Ffb.WheelDamper), or null when off.</summary>
     public ConditionBlock? WheelDamperBlock => _wheelDamper.Desired;
 

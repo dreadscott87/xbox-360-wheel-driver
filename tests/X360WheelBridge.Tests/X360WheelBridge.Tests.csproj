@@ -27,6 +27,7 @@
     <Compile Include="../../src/X360WheelBridge/Telemetry/TelemetryPages.cs" />
     <Compile Include="../../src/X360WheelBridge/Telemetry/TelemetryProvider.cs" />
     <Compile Include="../../src/X360WheelBridge/Telemetry/TelemetryEffects.cs" />
+    <Compile Include="../../src/X360WheelBridge/Telemetry/SpeedWeight.cs" />
     <Compile Include="../../src/X360WheelBridge/ConsoleOutput.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/FfbEffectState.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/FfbEngine.cs" />

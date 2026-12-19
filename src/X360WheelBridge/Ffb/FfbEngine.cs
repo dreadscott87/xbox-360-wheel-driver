@@ -790,6 +790,12 @@ public sealed class FfbEngine
     }
 
     /// <summary>Console: spring strength now, 0..1.</summary>
+    /// <summary>Telemetry speed weight on ConsoleBase (1 = unchanged).</summary>
+    public double ConsoleBaseScale
+    {
+        set { lock (_gate) _console.BaseScale = value; }
+    }
+
     public double ConsoleLead
     {
         get { lock (_gate) return _console.Lead; }

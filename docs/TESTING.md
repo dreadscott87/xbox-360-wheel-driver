@@ -276,6 +276,12 @@ wheel (−127…127, + = right).
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
   shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
   and report whether it still bounces.
+- **kicks and clunks**: upshift and downshift with telemetry, then with
+  `"Telemetry": { "Enabled": false }` on the paddles. `bridge-log.txt` should
+  have one `kick up g3→g4` / `kick down g4→g3` line per shift. Up should be
+  a sharp jolt with a high buzz, down a heavier double clunk with a deep one.
+- **speed weight**: crawl in the pits: lighter rim, status `spd 12 wt 0.36`;
+  at speed `wt 1.00`.
 - **telemetry** (EVO): the header's `Telemetry:` line, then on track the
   status shows `tel evo g… …rpm` and a `Telemetry: … connected` line. With
   the automatic gearbox: a kick on each shift? With paddles: one kick per

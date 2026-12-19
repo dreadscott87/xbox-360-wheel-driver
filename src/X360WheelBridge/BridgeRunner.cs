@@ -136,6 +136,7 @@ public sealed class BridgeRunner : IDisposable
         {
             _telemetry = TelemetryHub.Default(Out.Line);
             _telemetryEffects = new TelemetryEffects(config.Telemetry);
+            _speedWeight = new SpeedWeight(config.Telemetry);
             _telemetry.Start();
         }
         _engine.HybridTrackUpdateHz = config.Ffb.HybridTrackUpdateHz;
@@ -266,7 +267,8 @@ public sealed class BridgeRunner : IDisposable
                 }
 
                 FeedControls(report, nowMs);
-                _kicks?.OnButtons(_buttons.State, nowMs, report.SteeringNormalized);
+                if (_kicks?.OnButtons(_buttons.State, nowMs, report.SteeringNormalized) is { } paddleUp)
+                    Out.Line($"  kick {(paddleUp ? "up" : "down")} (paddle)");
 
                 if (nowMs >= _nextFfbMs)
                 {
@@ -302,23 +304,36 @@ public sealed class BridgeRunner : IDisposable
                     if (_telemetry is not null && _telemetryEffects is not null)
                     {
                         var sample = _telemetry.Current?.Sample;
-                        bool shifted = _telemetryEffects.Update(sample);
+                        var shift = _telemetryEffects.Update(sample);
                         if (_kicks is not null)
                         {
                             // Telemetry knows the real gear (automatics too): it
                             // fires the kick, and the paddles alone do not.
                             _kicks.SuppressPaddles = _telemetryEffects.ReportsGears;
-                            if (shifted)
-                                _kicks.Shift(nowMs, motion.Position);
+                            if (shift is { } gs && _config.Ffb.ShiftKick)
+                            {
+                                _kicks.Shift(gs.Up, nowMs, motion.Position);
+                                Out.Line($"  {gs.LogText}");
+                            }
                         }
                         (_backend as RawBackend)?.SetTelemetryRumble(TelemetryEffects.Rumble(sample, _config.Telemetry));
+                        if (_speedWeight is not null)
+                        {
+                            // Power steering: lighter floor and damper at low speed.
+                            bool publish = _speedWeight.Update(sample?.SpeedKmh, nowMs);
+                            _engine.ConsoleBaseScale = _speedWeight.Factor;
+                            if (publish)
+                                _wheelEffects?.SetWheelDamperScale(_speedWeight.DamperScale);
+                        }
                     }
                     if (_kicks is not null)
                     {
-                        // One-shot jolts, outside the engine's rise and slew limits.
+                        // One-shot jolts, added after the engine: outside its
+                        // rise and slew limits and the lead.
                         _kicks.OnGameForce(_engine.LastGameTorque, nowMs);
                         torque = Math.Clamp(torque + _kicks.Force(nowMs), -1.0, 1.0);
-                        (_backend as RawBackend)?.SetKickRumble(_kicks.Rumble(nowMs));
+                        var (kickSmall, kickBig) = _kicks.Rumble(nowMs);
+                        (_backend as RawBackend)?.SetKickRumble(kickSmall, kickBig);
                     }
                     _backend.SetForce(NoForce ? 0.0 : torque);
                     if (_latency is not null)
@@ -347,7 +362,7 @@ public sealed class BridgeRunner : IDisposable
                 _buttons.Reset();
                 _lead.Reset();
                 _kicks?.Reset();
-                (_backend as RawBackend)?.SetKickRumble(0);
+                (_backend as RawBackend)?.SetKickRumble(0, 0);
                 // A handbrake must not stay pulled while the wheel is away.
                 foreach (var (map, ramp) in _buttonAxes)
                 {
@@ -629,6 +644,7 @@ public sealed class BridgeRunner : IDisposable
                           : "") +
                       (_engine.HybridActive ? HybridStatusText(_engine.Hybrid) : "") +
                       (_telemetry?.Current is { } tel ? TelemetryEffects.StatusText(tel.Provider.Name, tel.Sample) : "") +
+                      (_speedWeight?.SpeedKmh is { } spd ? SpeedWeight.StatusText(spd, _speedWeight.Factor) : "") +
                       (_engine.ConsoleActive ? ConsoleForce.StatusText(_engine.ConsoleKs, _config.Ffb.ConsoleSpringSource,
                           _config.Ffb.ConsoleAutoGain ? _engine.ConsoleScale : null,
                           _config.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect ? null : _engine.ConsoleGainStepsPerSecond,
@@ -688,6 +704,7 @@ public sealed class BridgeRunner : IDisposable
     private readonly KickEffects? _kicks;
     private readonly TelemetryHub? _telemetry;
     private readonly TelemetryEffects? _telemetryEffects;
+    private readonly SpeedWeight? _speedWeight;
 
     /// <summary>For the header: the telemetry providers, or why there are none.</summary>
     public string TelemetryDescription => _telemetry?.Description

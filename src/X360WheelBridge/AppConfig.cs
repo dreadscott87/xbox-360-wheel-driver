@@ -582,17 +582,47 @@ public sealed class FfbConfig
     /// <summary>Buttons that count as gear shifts (Pad.Buttons names: LB, RB, A, ...). Default the paddles.</summary>
     public List<string>? ShiftKickButtons { get; set; }
 
-    /// <summary>Shift kick: rumble level on both motors, 0-255.</summary>
-    public int ShiftKickRumble { get; set; } = 200;
+    /// <summary>Upshift kick: a sharp jolt, a force pulse of this size (0-1). 0 = rumble only.</summary>
+    public double UpshiftKickForce { get; set; } = 0.6;
 
-    /// <summary>Shift kick: rumble length, ms.</summary>
-    public int ShiftKickMs { get; set; } = 60;
+    /// <summary>Upshift kick: the force pulse's length, ms.</summary>
+    public int UpshiftKickMs { get; set; } = 60;
 
-    /// <summary>Shift kick: a constant-force pulse of this size (0-1) for 30 ms. 0 = rumble only.</summary>
-    public double ShiftKickForce { get; set; } = 0.25;
+    /// <summary>Upshift kick: small (high) rumble motor level, 0-255.</summary>
+    public int UpshiftKickRumble { get; set; } = 255;
 
-    /// <summary>Shift kick: the pulse pushes toward the centre (else it alternates in sign each shift).</summary>
-    public bool ShiftKickTowardCentre { get; set; } = false;
+    /// <summary>Upshift kick: rumble length, ms.</summary>
+    public int UpshiftKickRumbleMs { get; set; } = 80;
+
+    /// <summary>Downshift clunk: the first force tap (0-1).</summary>
+    public double DownshiftClunkForce { get; set; } = 0.5;
+
+    /// <summary>Downshift clunk: the second force tap (0-1), after the gap. 0 = a single tap.</summary>
+    public double DownshiftClunkSecondForce { get; set; } = 0.3;
+
+    /// <summary>Downshift clunk: length of each tap, ms.</summary>
+    public int DownshiftClunkMs { get; set; } = 40;
+
+    /// <summary>Downshift clunk: gap between the two taps, ms.</summary>
+    public int DownshiftClunkGapMs { get; set; } = 40;
+
+    /// <summary>Downshift clunk: big (deep) rumble motor level, 0-255.</summary>
+    public int DownshiftClunkRumble { get; set; } = 255;
+
+    /// <summary>Downshift clunk: rumble length, ms.</summary>
+    public int DownshiftClunkRumbleMs { get; set; } = 140;
+
+    /// <summary>Old name, an alias for <see cref="UpshiftKickRumble"/> (read only from config files).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ShiftKickRumble { get => null; set { if (value is { } v) UpshiftKickRumble = v; } }
+
+    /// <summary>Old name, an alias for <see cref="UpshiftKickRumbleMs"/> (it was the rumble length).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ShiftKickMs { get => null; set { if (value is { } v) UpshiftKickRumbleMs = v; } }
+
+    /// <summary>Old name, an alias for <see cref="UpshiftKickForce"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? ShiftKickForce { get => null; set { if (value is { } v) UpshiftKickForce = v; } }
 
     /// <summary>A rumble burst on a sudden step in the game's force (kerbs, hits).</summary>
     public bool Impact { get; set; } = true;
@@ -691,6 +721,18 @@ public sealed class TelemetryConfig
 
     /// <summary>KerbRumble: small-motor level at kerbVibration 1.0, 0-255.</summary>
     public int KerbRumbleLevel { get; set; } = 200;
+
+    /// <summary>Speed-sensitive weight (power steering): lighter ConsoleBase and on-wheel damper at low speed, from telemetry speed.</summary>
+    public bool SpeedWeight { get; set; } = true;
+
+    /// <summary>Speed weight: below this speed (km/h) the weight is LowSpeedWeight.</summary>
+    public double SpeedLightKmh { get; set; } = 10;
+
+    /// <summary>Speed weight: from this speed (km/h) the weight is full (smoothstep between).</summary>
+    public double SpeedFullKmh { get; set; } = 80;
+
+    /// <summary>Speed weight: share of the normal ConsoleBase and damper at a standstill (0-1).</summary>
+    public double LowSpeedWeight { get; set; } = 0.35;
 }
 
 /// <summary>Input handling that is not specific to one axis.</summary>
@@ -937,14 +979,24 @@ public sealed class AppConfig
         Ffb.RumbleMinFrequencyHz = Math.Clamp(Ffb.RumbleMinFrequencyHz, 1.0, 500.0);
         Ffb.RumbleHighFrequencyHz = Math.Clamp(Ffb.RumbleHighFrequencyHz, 1.0, 1000.0);
         Ffb.RumbleImpactMaxMs = Math.Clamp(Ffb.RumbleImpactMaxMs, 0, 2000);
-        Ffb.ShiftKickRumble = Math.Clamp(Ffb.ShiftKickRumble, 0, 255);
-        Ffb.ShiftKickMs = Math.Clamp(Ffb.ShiftKickMs, 0, 1000);
-        Ffb.ShiftKickForce = Math.Clamp(Ffb.ShiftKickForce, 0.0, 1.0);
+        Ffb.UpshiftKickForce = Math.Clamp(Ffb.UpshiftKickForce, 0.0, 1.0);
+        Ffb.UpshiftKickMs = Math.Clamp(Ffb.UpshiftKickMs, 0, 500);
+        Ffb.UpshiftKickRumble = Math.Clamp(Ffb.UpshiftKickRumble, 0, 255);
+        Ffb.UpshiftKickRumbleMs = Math.Clamp(Ffb.UpshiftKickRumbleMs, 0, 1000);
+        Ffb.DownshiftClunkForce = Math.Clamp(Ffb.DownshiftClunkForce, 0.0, 1.0);
+        Ffb.DownshiftClunkSecondForce = Math.Clamp(Ffb.DownshiftClunkSecondForce, 0.0, 1.0);
+        Ffb.DownshiftClunkMs = Math.Clamp(Ffb.DownshiftClunkMs, 0, 500);
+        Ffb.DownshiftClunkGapMs = Math.Clamp(Ffb.DownshiftClunkGapMs, 0, 500);
+        Ffb.DownshiftClunkRumble = Math.Clamp(Ffb.DownshiftClunkRumble, 0, 255);
+        Ffb.DownshiftClunkRumbleMs = Math.Clamp(Ffb.DownshiftClunkRumbleMs, 0, 1000);
         Ffb.ImpactThreshold = Math.Clamp(Ffb.ImpactThreshold, 0.01, 2.0);
         Ffb.ImpactRumble = Math.Clamp(Ffb.ImpactRumble, 0, 255);
         Telemetry.RevBuzzFrom = Math.Clamp(Telemetry.RevBuzzFrom, 0.5, 0.99);
         Telemetry.RevBuzzLevel = Math.Clamp(Telemetry.RevBuzzLevel, 0, 255);
         Telemetry.KerbRumbleLevel = Math.Clamp(Telemetry.KerbRumbleLevel, 0, 255);
+        Telemetry.SpeedLightKmh = Math.Clamp(Telemetry.SpeedLightKmh, 0.0, 300.0);
+        Telemetry.SpeedFullKmh = Math.Clamp(Telemetry.SpeedFullKmh, Telemetry.SpeedLightKmh, 400.0);
+        Telemetry.LowSpeedWeight = Math.Clamp(Telemetry.LowSpeedWeight, 0.0, 1.0);
         Ffb.ImpactMs = Math.Clamp(Ffb.ImpactMs, 0, 1000);
         Ffb.RumbleFloorPercent = Math.Clamp(Ffb.RumbleFloorPercent, 0.0, 100.0);
         Input ??= new InputConfig();
