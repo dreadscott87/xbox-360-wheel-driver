@@ -276,6 +276,11 @@ wheel (−127…127, + = right).
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
   shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
   and report whether it still bounces.
+- **onset and braking** (Fit): brake hard on a straight and watch `spr`; it
+  should stay steady (no 127 → 0 → 127). Dab left/right and let go, and
+  accelerate hands-off: the force should build, not nudge. If it feels
+  vague, try `Ffb.ForceRiseLimitPerSecond` 6; if still abrupt, 2. The spring
+  should fade only in the pits or menus, after about 1.5 s.
 - **steering curve** (`Input.SteerCurve`, `SteerCurveMix`): EVO at 840° on
   a ~270° wheel is about 3× quick. Hands-off on a straight with a small
   nudge, compare curve 1 (linear), 1.5 mix 1, 2.0 mix 0.6 and 2.0 mix 1;

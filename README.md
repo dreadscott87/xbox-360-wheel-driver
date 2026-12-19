@@ -248,9 +248,12 @@ The settings that matter most:
 | `Ffb.HybridResidualHz` | `4` | Hybrid Fit: low-pass on that residual, Hz (0 = off). Careful: at 5 Hz a 4 Hz filter lags 51° (about 28 ms), which adds to the loop delay that causes the bounce. Try 0 (off) or 10+. The old name `HybridResidualFilterHz` is still read. Rumble texture still comes from the unfiltered game force. |
 | `Ffb.HybridWindowMs` | `400` | Hybrid: memory of the centring fit. |
 | `Ffb.HybridFitLagMs` | `30` | Hybrid: the game's force is fitted against the steering this long ago. |
-| `Ffb.HybridFadeBelow` | `0.03` | Hybrid: below this game-force level the spring fades out (stationary, pits, menus). |
+| `Ffb.HybridFadeBelow` | `0.03` | Hybrid: the game's force counts as "about zero" below this (and stops counting above 1.5×). While it is, the fit is held, not updated. |
+| `Ffb.HybridIdleMs` | `1500` | Hybrid Fit: the spring fades only after the force has been about zero this long without a break, or no game effect has played for 250 ms (pits, menus). Braking lulls on a straight keep the spring, its k, centre and load level. |
+| `Ffb.HybridSpringSlew` | `300` | Hybrid Fit: the most the spring coefficient may change, counts per second (127 = full), so it never steps. 0 = off. |
 | `Ffb.HybridLimitSum` | `true` | Hybrid: keep spring + constant within one effect's full scale, because how the wheel adds effects is not known. |
 | `Ffb.BridgeDamping` | not set | The PC-side damper: torque = −value × steering speed (1.0 = centre to full lock in a second). Not set: 0 while `WheelDamper` runs on the wheel, else 0.15. It acts through the whole input → game → output loop, so a high value (0.5 and up) can itself oscillate. The `run` header's `Damping:` line shows what is in use. Never fed into the rumble texture. |
+| `Ffb.ForceRiseLimitPerSecond` | `3` | Most the constant force's magnitude may grow per second; falls are immediate, and through a sign change it builds again from 0. Full force takes about 330 ms, so a dab off centre meets pressure that builds rather than an instant opposite nudge. 0 = off. |
 | `Ffb.MaxSlewPerSecond` | `8` | Fastest the output may change, in full scale per second: a full −1 → +1 reversal takes 250 ms, a kerb strike (0.8) 100 ms. 0 = off. |
 | `Ffb.RawForceMode` | `Effect` | Raw mode: `Effect` drives the steering motor (real force feedback); `RumblePacket` sends `RawForcePacket` instead. |
 | `Ffb.WheelDeviceGain` | `127` (`0x7F`) | The wheel's own device gain, sent on connect. Clamped to 64–127. |
@@ -275,7 +278,7 @@ The settings that matter most:
 | `Pad.ForwardRumble` | `false` | Pass rumble a game sends to the virtual controller on to the wheel's rumble motors. |
 | `Pad.ToggleChord` / `Pad.ToggleHoldMs` | `true` / `1000` | Hold Back+Start this long to switch the virtual controller on or off. |
 | `Input.ButtonDebounceMs` | `20` | Presses pass at once; a release counts only after the contact stays open this long, so chattering contacts give one press, not a burst. 0 = off. |
-| `Input.SteerLeadMs` | `35` | The steering the game sees is predicted this far ahead (position + speed × lead, the lead at most 0.15 of the range, clamped to full lock), so the game's force is for where the rim will be when it arrives. That cancels much of the loop delay behind the oscillation. 0 = off. |
+| `Input.SteerLeadMs` | `35` | The steering the game sees is predicted this far ahead (position + speed × lead, the lead at most 0.08 of the range, clamped to full lock), so the game's force is for where the rim will be when it arrives. That cancels much of the loop delay behind the oscillation. 0 = off. |
 | `Input.SteerCurve` | `1.0` | Steering response for the game: sign(x)·\|x\|^curve, full lock kept. 1.5–2 softens the centre, which lowers the loop gain when the game's ratio is quick for the wheel's ~270° (EVO's 840° cars are about 3× quick). Applied after `SteerLeadMs`, to vJoy only; force feedback uses the raw rim. |
 | `Input.SteerCurveMix` | `1.0` | Blend with linear, 0–1: (1−m)·x + m·curved. Centre gain is 1−m, so mix 1 with a curve above 1 leaves almost no response just off centre; 0.5–0.7 keeps some. |
 | `Ffb.RawForcePacket` | rumble packet | The output packet in `RumblePacket` mode. `discover` writes this. |

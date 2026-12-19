@@ -84,7 +84,12 @@ configurable (`SpringCentreSign`/`Scale`, one conversion,
 `HybridForce.CentreToByte`), `spring <c> <ms> <centre>` measures it, and
 `SpringRunawayMs` falls back to Direct on a runaway. Unset `WheelDamper` is 1.0 in Hybrid. `Input.SteerLeadMs` (35) feeds vJoy
 a predicted steering (`Wheel/SteeringPredictor.cs`) to cancel loop delay.
-`Input.SteerCurve`/`SteerCurveMix` (default linear) curve the vJoy steering
+Fit's spring fades only out of the car (no effect for 250 ms, or force ~0
+for `HybridIdleMs` 1.5 s); lulls while driving hold the fit, after hardware
+showed the old fade toggling the spring 127→0→127 under braking. The spring
+coefficient is slew-limited (`HybridSpringSlew` 300 counts/s), the constant
+force's rise is limited (`ForceRiseLimitPerSecond` 3/s), and the lead is
+capped at 0.08. `Input.SteerCurve`/`SteerCurveMix` (default linear) curve the vJoy steering
 only, after the lead (`SteeringCurve` in `SteeringPredictor.cs`), to lower
 centre gain; the force path keeps the raw rim. In `run`, OUT packets go through `Wheel/OutputScheduler.cs` on a writer
 thread (`Ffb.MaxPacketsPerSecond` 60, `Ffb.MaxInFlight` 2, latest value

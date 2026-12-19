@@ -16,7 +16,7 @@ namespace X360WheelBridge.Wheel;
 /// reports on change, so after 60 ms without a report the rim is taken as
 /// stopped and v decays. The position itself is passed through unfiltered;
 /// only the lead term uses the tracker. The lead is limited to
-/// <see cref="MaxLead"/> of the range (default 0.15), so a flick cannot make
+/// <see cref="MaxLead"/> of the range (default 0.08, was 0.15: a quick dab looked large to the game and the force spiked), so a flick cannot make
 /// the vJoy axis jump, and the result is clamped to ±1.
 /// </remarks>
 public sealed class SteeringPredictor
@@ -27,7 +27,7 @@ public sealed class SteeringPredictor
 
     private double _x, _v, _lastMs = double.NaN;
 
-    public SteeringPredictor(double leadMs, double maxLead = 0.15)
+    public SteeringPredictor(double leadMs, double maxLead = 0.08)
     {
         LeadMs = Math.Max(leadMs, 0);
         MaxLead = Math.Max(maxLead, 0);

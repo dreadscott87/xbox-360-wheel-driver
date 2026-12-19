@@ -27,9 +27,16 @@ namespace X360WheelBridge.Ffb;
 ///    The coefficient also stiffens with the offset from the centre
 ///    (Ffb.HybridProgressive, Exp, Ref) and with the game's force level
 ///    (Ffb.HybridLoadGain), smoothed over ~80 ms; still capped at 7F.
-/// 3. The spring fades out over 400 ms when the game's force is about zero
-///    (in the pits, stationary, menus) or no effect plays, so the wheel is
-///    not stiff out of the car.
+/// 3. The spring fades out over 400 ms only when no game effect has played
+///    for 250 ms, or the game's force has been about zero for
+///    Ffb.HybridIdleMs (1.5 s) without a break (pits, menus). A lull while
+///    driving (braking on a straight: the force hovers near zero) holds the
+///    last fit, its k and centre and the load level, and keeps the spring;
+///    on hardware the old fade on the 1 Hz envelope toggled the spring
+///    127 -> 0 -> 127 within 2 s under braking and made the rim wobble.
+///    "About zero" has hysteresis: below HybridFadeBelow, and back above 1.5x
+///    it. The published coefficient moves at most Ffb.HybridSpringSlew
+///    counts a second (300), so it never steps.
 /// 4. Residual: the game torque minus the share of it the published spring
 ///    is expected to produce, low-passed at Ffb.HybridResidualHz and
 ///    scaled by Ffb.HybridResidualGain. It still carries cornering load that
@@ -53,6 +60,9 @@ public sealed class HybridForce
     private const double SmallChangeHoldMs = 200.0;
     private const int SignificantCounts = 2;
     private const double MultiplierSmoothingHz = 2.0;   // time constant ~80 ms
+    private const double InactiveAfterMs = 250.0;       // no game effect this long = out of the car
+    private const double QuietExitFactor = 1.5;         // hysteresis on "about zero"
+    private const double SettleAfterQuietMs = 300.0;    // the 3 Hz fit filters recover before fitting again
 
     private readonly FfbConfig _config;
     private readonly CentringModel _model;
@@ -67,6 +77,8 @@ public sealed class HybridForce
     private double _offset, _multiplier = 1, _publishedScale;
     private double _lastPublishMs = double.NegativeInfinity;
     private double _pendingSinceMs = double.NaN;
+    private bool _quiet = true;
+    private double _quietMs, _inactiveMs, _settleMs, _coeffCounts;
 
     public HybridForce(FfbConfig config)
     {
@@ -83,6 +95,12 @@ public sealed class HybridForce
     public double K => _haveModel ? _k : 0;
     public double Theta0 => _haveModel ? _theta0 : 0;
     public double Fade => _fade;
+
+    /// <summary>Fit: the game's force is about zero right now (with hysteresis); the fit is held.</summary>
+    public bool Quiet => _quiet;
+
+    /// <summary>Fit: out of the car (no effect for 250 ms, or force ~0 for HybridIdleMs): the spring fades.</summary>
+    public bool Idle { get; private set; } = true;
     /// <summary>Constant-force output of the last tick (after gain, filter and the sum limit).</summary>
     public double Residual => _output;
     public sbyte SpringCoefficient => Spring?.RightCoeff ?? 0;
@@ -123,6 +141,8 @@ public sealed class HybridForce
         _k = _theta0 = _residual = _output = 0;
         _offset = _publishedScale = 0;
         _multiplier = 1;
+        _quiet = Idle = true;
+        _quietMs = _inactiveMs = _settleMs = _coeffCounts = 0;
         _trackLoad = _ks = _centre = _tau = 0;
         _trackStarted = false;
         Spring = null;
@@ -226,10 +246,31 @@ public sealed class HybridForce
         }
         _fitTheta = FfbEngine.LowPass(_fitTheta, lagged, FitFilterHz, dt);
         _fitTau = FfbEngine.LowPass(_fitTau, tau, FitFilterHz, dt);
-        _envelope = FfbEngine.LowPass(_envelope, Math.Abs(tau), EnvelopeHz, dt);
 
-        bool forcePresent = gameActive && _envelope >= _config.HybridFadeBelow;
-        if (!gameActive)
+        // "About zero", with hysteresis, and how long it has lasted.
+        double small = _config.HybridFadeBelow;
+        double abs = Math.Abs(tau);
+        if (_quiet ? abs >= small * QuietExitFactor : abs < small)
+        {
+            _quiet = !_quiet;
+            if (!_quiet)
+                _settleMs = SettleAfterQuietMs;
+        }
+        double ms = dt * 1000.0;
+        _quietMs = _quiet ? _quietMs + ms : 0;
+        _inactiveMs = gameActive ? 0 : _inactiveMs + ms;
+        _settleMs = Math.Max(_settleMs - ms, 0);
+        bool inactive = _inactiveMs >= InactiveAfterMs;
+        if (Idle ? !inactive && !_quiet : inactive || _quietMs >= _config.HybridIdleMs)
+            Idle = !Idle;
+
+        // The load level follows the force only while there is one: a lull
+        // holds it, menus and pits let it decay.
+        if (!_quiet || Idle)
+            _envelope = FfbEngine.LowPass(_envelope, Idle ? 0 : abs, EnvelopeHz, dt);
+
+        bool forcePresent = gameActive && !_quiet && _settleMs <= 0 && _envelope >= small;
+        if (inactive)
         {
             // Out of the car: start the next session's model from scratch.
             _model.Reset();
@@ -254,13 +295,8 @@ public sealed class HybridForce
             }
         }
 
-        // Fade: 0 below half the threshold, 1 at it, ramped over FadeMs.
-        double fadeTarget = 0;
-        if (gameActive && _haveModel)
-        {
-            double half = _config.HybridFadeBelow / 2;
-            fadeTarget = half <= 0 ? 1 : Math.Clamp((_envelope - half) / half, 0, 1);
-        }
+        // Fade: only out of the car, ramped over FadeMs.
+        double fadeTarget = !Idle && _haveModel ? 1 : 0;
         double step = dt * 1000.0 / FadeMs;
         _fade += Math.Clamp(fadeTarget - _fade, -step, step);
 
@@ -269,6 +305,11 @@ public sealed class HybridForce
         _offset = Math.Abs(theta - Theta0);
         double multiplier = ProgressiveFactor(_offset, _config) * LoadFactor(_envelope, _config);
         _multiplier = FfbEngine.LowPass(_multiplier, multiplier, MultiplierSmoothingHz, dt);
+
+        // The coefficient glides at most HybridSpringSlew counts a second.
+        double target = Math.Min(KEff, 1.0) * 127.0;
+        double slew = _config.HybridSpringSlew > 0 ? _config.HybridSpringSlew * dt : double.PositiveInfinity;
+        _coeffCounts += Math.Clamp(target - _coeffCounts, -slew, slew);
 
         Publish(nowMs);
 
@@ -370,8 +411,7 @@ public sealed class HybridForce
 
     private void Publish(double nowMs)
     {
-        double coefficient = Math.Min(KEff, 1.0);
-        sbyte c = coefficient > 0 ? WheelProtocol.ToSigned(coefficient) : (sbyte)0;
+        sbyte c = (sbyte)Math.Clamp((int)Math.Round(_coeffCounts), 0, 127);
         ConditionBlock? want = c <= 0 ? null : SpringBlock(c, _theta0, _config.HybridSpringSaturation, _config);
 
         if (want == Spring)

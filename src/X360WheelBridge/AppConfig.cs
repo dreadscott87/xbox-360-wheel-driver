@@ -329,6 +329,16 @@ public sealed class FfbConfig
     public double HybridFadeBelow { get; set; } = 0.03;
 
     /// <summary>
+    /// Hybrid Fit: the game's force must stay below HybridFadeBelow this long,
+    /// without a break, before the spring fades (pits, menus). Shorter lulls,
+    /// such as braking on a straight, hold the last fit and the spring.
+    /// </summary>
+    public double HybridIdleMs { get; set; } = 1500;
+
+    /// <summary>Hybrid Fit: the most the spring coefficient may change, counts per second (127 = full). 0 = no limit.</summary>
+    public double HybridSpringSlew { get; set; } = 300;
+
+    /// <summary>
     /// Hybrid: clamp the constant force so spring + constant stays within one
     /// effect's full scale, in case the wheel wraps or clips the sum.
     /// </summary>
@@ -370,6 +380,14 @@ public sealed class FfbConfig
     /// off.
     /// </summary>
     public double MaxSlewPerSecond { get; set; } = 8.0;
+
+    /// <summary>
+    /// Most the constant force's magnitude may grow per second (full scale =
+    /// 1). Falls are not limited; through a sign change it builds up again
+    /// from 0. 3 = full force in about 330 ms, so steering away from centre
+    /// meets pressure that builds rather than an instant nudge. 0 = off.
+    /// </summary>
+    public double ForceRiseLimitPerSecond { get; set; } = 3.0;
 
     /// <summary>
     /// Output packet the raw backend sends to the receiver, as hex bytes.
@@ -506,7 +524,7 @@ public sealed class InputConfig
 {
     /// <summary>
     /// Steering lead for the game, ms: vJoy gets the steering predicted
-    /// this far ahead (θ + v·T, the lead capped at 0.15 of the range), so the
+    /// this far ahead (θ + v·T, the lead capped at 0.08 of the range), so the
     /// game's force is for where the rim will be when it arrives. Counters
     /// the loop delay behind the oscillation. 0 = off.
     /// </summary>
@@ -713,10 +731,13 @@ public sealed class AppConfig
         Ffb.HybridWindowMs = Math.Clamp(Ffb.HybridWindowMs, 100.0, 3000.0);
         Ffb.HybridFitLagMs = Math.Clamp(Ffb.HybridFitLagMs, 0.0, 200.0);
         Ffb.HybridFadeBelow = Math.Clamp(Ffb.HybridFadeBelow, 0.0, 0.5);
+        Ffb.HybridIdleMs = Math.Clamp(Ffb.HybridIdleMs, 0.0, 10000.0);
+        Ffb.HybridSpringSlew = Math.Clamp(Ffb.HybridSpringSlew, 0.0, 10000.0);
         Ffb.MaxPacketsPerSecond = Math.Clamp(Ffb.MaxPacketsPerSecond, 5.0, 125.0);
         Ffb.MaxInFlight = Math.Clamp(Ffb.MaxInFlight, 0, 32);
         Ffb.AckTimeoutMs = Math.Clamp(Ffb.AckTimeoutMs, 20.0, 2000.0);
         Ffb.MaxSlewPerSecond = Math.Clamp(Ffb.MaxSlewPerSecond, 0.0, 1000.0);
+        Ffb.ForceRiseLimitPerSecond = Math.Clamp(Ffb.ForceRiseLimitPerSecond, 0.0, 1000.0);
         Ffb.WheelDeviceGain = Math.Clamp(Ffb.WheelDeviceGain, 0x40, 0x7F);
         Ffb.RumbleGain = Math.Clamp(Ffb.RumbleGain, 0.0, 4.0);
         Ffb.RumbleTextureThreshold = Math.Clamp(Ffb.RumbleTextureThreshold, 0.0, 0.1);

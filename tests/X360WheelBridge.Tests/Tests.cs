@@ -17,7 +17,7 @@ void Near(string name, double actual, double expected, double tolerance = 0.01)
 var still = new WheelMotion { Position = 0, Velocity = 0, Acceleration = 0 };
 // Engine tests that check one tick's arithmetic turn the bridge's own damper
 // and slew limit off; those have their own section.
-FfbConfig Plain() => new FfbConfig { BridgeDamping = 0, MaxSlewPerSecond = 0 };
+FfbConfig Plain() => new FfbConfig { BridgeDamping = 0, MaxSlewPerSecond = 0, ForceRiseLimitPerSecond = 0 };
 
 Console.WriteLine("Direction decoding");
 {
@@ -686,11 +686,17 @@ Console.WriteLine("Bridge damper and slew limit");
 
     Near("slew: -1 to +1 at 8/s over 10 ms moves 0.08", FfbEngine.SlewLimit(-1.0, 1.0, 8.0, 0.01), -0.92, 1e-9);
     Near("slew: small steps pass", FfbEngine.SlewLimit(0.30, 0.35, 8.0, 0.01), 0.35, 1e-9);
+    Near("rise limit: 0 to 1 at 3/s over 10 ms gives 0.03", FfbEngine.RiseLimit(0.0, 1.0, 3.0, 0.01), 0.03, 1e-9);
+    Near("rise limit: builds from where it is", FfbEngine.RiseLimit(-0.5, -1.0, 3.0, 0.01), -0.53, 1e-9);
+    Near("rise limit: falls at once", FfbEngine.RiseLimit(0.9, 0.1, 3.0, 0.01), 0.1, 1e-9);
+    Near("rise limit: a sign change drops to 0 and builds from there", FfbEngine.RiseLimit(0.6, -0.8, 3.0, 0.01), -0.03, 1e-9);
+    Near("rise limit: 0 = off", FfbEngine.RiseLimit(0.0, 1.0, 0.0, 0.01), 1.0, 1e-9);
+    Check("rise limit default 3/s, lead cap 0.08", new FfbConfig().ForceRiseLimitPerSecond == 3.0 && new SteeringPredictor(35).MaxLead == 0.08, "");
     Near("slew: falls as fast as it rises", FfbEngine.SlewLimit(0.5, -0.5, 8.0, 0.01), 0.42, 1e-9);
     Near("slew off", FfbEngine.SlewLimit(-1.0, 1.0, 0.0, 0.01), 1.0, 1e-12);
 
     // Through the engine: no game effects, wheel still -> exactly zero.
-    var config = new FfbConfig();   // defaults: damping 0.15, slew 8/s
+    var config = new FfbConfig { ForceRiseLimitPerSecond = 0 };   // defaults: damping 0.15, slew 8/s (rise limit tested on its own)
     var engine = new FfbEngine(config);
     double z = 0;
     for (double t = 0; t <= 200; t += 10) z = engine.ComputeTorque(still, t);
@@ -704,7 +710,7 @@ Console.WriteLine("Bridge damper and slew limit");
 
     // A constant force of +1 flipping to -1: the output may not follow in
     // one tick, but gets there within 250 ms.
-    var flip = new FfbEngine(new FfbConfig { BridgeDamping = 0 });
+    var flip = new FfbEngine(new FfbConfig { BridgeDamping = 0, ForceRiseLimitPerSecond = 0 });
     flip.ApplyEffectReport(new FfbEffReport
     {
         EffectBlockIndex = 1, EffectType = FfbEffectType.Constant, Duration = 0xFFFF, Gain = 255, Polar = 1, Direction = 0x2000,
@@ -1090,18 +1096,80 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
 
     // 4. Fade: the game's force drops to ~0 (stationary, menus).
     double tq = 4.0;
-    for (int i = 0; i < 150; i++, tq += 0.01)
+    for (int i = 0; i < 250; i++, tq += 0.01)
         hy.Update(Noise(0.002), Steer(tq), true, 0.01, tq * 1000);
-    Check("game torque ~0 for 1.5 s: spring faded out", hy.Spring is null && hy.Fade < 0.01, $"fade {hy.Fade:0.00}, {hy.Spring}");
+    Check("game torque ~0 for 2.5 s (over HybridIdleMs): spring faded out", hy.Spring is null && hy.Fade < 0.01, $"fade {hy.Fade:0.00}, {hy.Spring}");
     Near("and no residual", hy.Residual, 0, 0.01);
     for (int i = 0; i < 150; i++, tq += 0.01)
         hy.Update(-k * (Steer(tq - 0.03) - c0), Steer(tq), true, 0.01, tq * 1000);
     Check("force back: spring back", hy.Spring is not null && hy.Fade > 0.99, $"fade {hy.Fade:0.00}");
     hy.Update(0, 0, false, 0.01, tq * 1000);
-    Check("no effect playing: the model is dropped", hy.K == 0 && !hy.Model.Accepted, "");
+    Check("one tick without effects: the model is kept", hy.K > 0, "");
+    for (int i = 0; i < 30; i++, tq += 0.01)
+        hy.Update(0, 0, false, 0.01, tq * 1000);
+    Check("no effect playing for 300 ms: the model is dropped", hy.K == 0 && !hy.Model.Accepted, "");
     for (int i = 0; i < 50; i++, tq += 0.01)
         hy.Update(0, 0, false, 0.01, tq * 1000);
     Check("and the spring goes", hy.Spring is null, $"{hy.Spring}");
+
+    // 5. Braking on a straight: the game's force drops to ~0 in 400 ms bursts.
+    // The spring must stay as it was: no fade, no step, the fit held.
+    foreach (var loadGain in new[] { 0.0, 0.5 })
+    {
+        var bcfg = new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit, HybridFitLagMs = 30, HybridProgressive = 0, HybridLoadGain = loadGain };
+        var bh = new HybridForce(bcfg);
+        double bt = 0;
+        int lastC = 0, maxStep = 0;
+        for (int i = 0; i < 400; i++, bt += 0.01)
+        {
+            bh.Update(-k * (Steer(bt - 0.03) - c0) + Noise(0.02), Steer(bt), true, 0.01, bt * 1000);
+            maxStep = Math.Max(maxStep, Math.Abs(bh.SpringCoefficient - lastC));
+            lastC = bh.SpringCoefficient;
+        }
+        Check($"slew (load gain {loadGain}): the spring rises at most 300 counts/s (12 per 40 ms publish, +1 rounding)", maxStep <= 13, $"largest step {maxStep}");
+        // Control: the same drive with no braking, for the coefficient's normal spread.
+        var ch = new HybridForce(bcfg);
+        int cLo = 127, cHi = 0;
+        for (int i = 0; i < 1000; i++)
+        {
+            double ct = i * 0.01;
+            ch.Update(-k * (Steer(ct - 0.03) - c0) + Noise(0.02), Steer(ct), true, 0.01, ct * 1000);
+            if (i >= 400) { cLo = Math.Min(cLo, ch.SpringCoefficient); cHi = Math.Max(cHi, ch.SpringCoefficient); }
+        }
+        double kBefore = bh.K, cBefore = bh.Theta0;
+        int bBefore = bh.SpringCoefficient, lo = bBefore, hi = bBefore;
+        bool everNull = false, everFaded = false;
+        for (int burst = 0; burst < 6; burst++)
+        {
+            for (int i = 0; i < 40; i++, bt += 0.01)   // 400 ms of ~0 while the rim wanders a little
+            {
+                bh.Update(Noise(0.01), Steer(bt) * 0.3, true, 0.01, bt * 1000);
+                lo = Math.Min(lo, bh.SpringCoefficient); hi = Math.Max(hi, bh.SpringCoefficient);
+                everNull |= bh.Spring is null; everFaded |= bh.Fade < 0.999;
+            }
+            for (int i = 0; i < 60; i++, bt += 0.01)   // 600 ms of force again
+            {
+                bh.Update(-k * (Steer(bt - 0.03) - c0) + Noise(0.02), Steer(bt), true, 0.01, bt * 1000);
+                lo = Math.Min(lo, bh.SpringCoefficient); hi = Math.Max(hi, bh.SpringCoefficient);
+                everNull |= bh.Spring is null; everFaded |= bh.Fade < 0.999;
+            }
+        }
+        Check($"braking bursts (load gain {loadGain}): spring never off, never faded", !everNull && !everFaded, $"null {everNull}, faded {everFaded}");
+        Check($"braking bursts (load gain {loadGain}): coefficient within 3 counts of a drive without braking ({cLo}..{cHi})", hi - lo <= cHi - cLo + 3, $"{bBefore}: {lo}..{hi}");
+        Near($"braking bursts (load gain {loadGain}): k held", bh.K, kBefore, 0.08);
+        Near($"braking bursts (load gain {loadGain}): centre held", bh.Theta0, cBefore, 0.02);
+    }
+    {
+        // Hysteresis: a force hovering around the threshold does not flip the state every tick.
+        var qh = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit });
+        int flips = 0; bool lastQ = qh.Quiet;
+        for (int i = 0; i < 300; i++)
+        {
+            qh.Update(0.03 + 0.01 * Math.Sin(i * 0.9), 0, true, 0.01, i * 10);
+            if (qh.Quiet != lastQ) { flips++; lastQ = qh.Quiet; }
+        }
+        Check("force hovering at the threshold (0.02..0.04): at most one quiet change", flips <= 1, $"{flips}");
+    }
 
     // 5. A stiffer game than the spring can hold (k 4 > 7F): coefficient
     //    capped, the rest left in the residual, the sum kept within range.
@@ -1466,7 +1534,7 @@ Console.WriteLine("Steering lead (Input.SteerLeadMs): prediction against the loo
 
     var flick = new SteeringPredictor(35);
     for (int i = 0; i <= 20; i++) flick.Update(-0.6 + 20.0 * i * 0.004, i * 4, true);   // 20 units/s
-    Check("a flick: the lead is capped at 0.15", Math.Abs(flick.Lead - 0.15) < 1e-12, $"{flick.Lead:0.000}");
+    Check("a flick: the lead is capped at 0.08", Math.Abs(flick.Lead - 0.08) < 1e-12, $"{flick.Lead:0.000}");
     var edge = new SteeringPredictor(35);
     double atEdge = 0;
     for (int i = 0; i <= 20; i++) atEdge = edge.Update(Math.Min(0.6 + 5.0 * i * 0.004, 0.98), i * 4, true);

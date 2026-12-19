@@ -671,6 +671,7 @@ public sealed class FfbEngine
 
             total = Math.Clamp(total, -1.0, 1.0);
             total = SlewLimit(_lastTorque, total, _config.MaxSlewPerSecond, dt);
+            total = RiseLimit(_lastTorque, total, _config.ForceRiseLimitPerSecond, dt);
 
             _lastActiveCount = active;
             _lastTorque = total;
@@ -820,6 +821,21 @@ public sealed class FfbEngine
             return target;
         double step = maxPerSecond * Math.Max(dtSeconds, 0.0);
         return previous + Math.Clamp(target - previous, -step, step);
+    }
+
+    /// <summary>
+    /// Ffb.ForceRiseLimitPerSecond: the force's magnitude may grow by at most
+    /// maxPerSecond x dt per tick; it may fall at once. Through a sign change
+    /// it falls to 0 and builds up again from there. Pressure builds instead
+    /// of arriving as a nudge. maxPerSecond 0 or less: no limit.
+    /// </summary>
+    internal static double RiseLimit(double previous, double target, double maxPerSecond, double dtSeconds)
+    {
+        if (maxPerSecond <= 0)
+            return target;
+        double step = maxPerSecond * Math.Max(dtSeconds, 0.0);
+        double from = Math.Sign(target) == Math.Sign(previous) ? Math.Abs(previous) : 0.0;
+        return Math.Abs(target) <= from ? target : Math.Sign(target) * Math.Min(Math.Abs(target), from + step);
     }
 
     /// <summary>One-pole low-pass with its corner at <paramref name="cornerHz"/>.</summary>
