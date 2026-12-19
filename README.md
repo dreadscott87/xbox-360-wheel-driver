@@ -371,6 +371,32 @@ it, all in `config.json`:
 | **Kerb jolts** | `Ffb.ConsoleDirectGain` | `0.3` | 0 = none; 0.6 = big. Small jitter is filtered out by `ConsoleDirectDeadband` (0.08) either way. |
 | **Rumble** | `Ffb.RumbleGain` | `2.5` | 0 = off; 1–4 from subtle to strong. |
 
+## Game telemetry
+
+With a supported game running, the bridge also reads its telemetry
+(shared memory, read-only, opened only when the game has created it; no
+setup). That gives what the force signal cannot: the real gear, so the
+**shift kick works with an automatic gearbox too**. While telemetry reports
+the gear, a paddle press alone no longer kicks, so a shift never kicks twice.
+The status line shows `tel evo g4 6200rpm`; the header lists the providers.
+
+| Game | Mapping | Status |
+| --- | --- | --- |
+| Assetto Corsa EVO | `Local\acevo_pmf_physics`, `_static` | Layout from Kunos's guide as mirrored by [kerb](https://github.com/mvoof/kerb) and [live-telemetry-evo](https://github.com/albertowd/live-telemetry-evo); not yet run against the game. |
+| Assetto Corsa Competizione, Assetto Corsa, AC Rally | `Local\acpmf_physics`, `_static` | The classic AC layout (same physics field order, max rpm from the static page); not yet run against the games. |
+
+Offsets change between game patches. If the values do not make sense
+(gear outside R..10, rpm over 25000, speed over 500 km/h, ten packets in a
+row), that game's telemetry switches itself off for the session with one log
+line, and everything else carries on.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `Telemetry.Enabled` | `true` | Read telemetry when a supported game runs (raw effect mode). |
+| `Telemetry.GearShifts` | `true` | `Ffb.ShiftKick` on a gear change between forward gears seen in telemetry, instead of on the paddles. |
+| `Telemetry.RevBuzz` | `false` | Small rumble motor rising from `RevBuzzFrom` (0.92) of the max rpm to `RevBuzzLevel` (140 of 255) at the limiter. Unverified. |
+| `Telemetry.KerbRumble` | `false` | Small rumble motor from the game's `kerbVibration` (0–1), up to `KerbRumbleLevel` (200). Unverified. |
+
 ## Tested on
 
 - **Hardware:** the Xbox 360 Wireless Racing Wheel through the Xbox 360

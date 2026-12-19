@@ -109,6 +109,13 @@ The code defaults are the tested baseline (d436fb8, "pretty amazing" in EVO;
 more-fight, light; embedded in the exe) are applied by `WheelBridge preset
 <name>` (`Presets.cs`: merge into the config, unknown keys refused, `.bak`
 kept); a test checks `baseline.json` equals the code defaults.
+`Telemetry/` reads game shared memory (AC EVO `Local\acevo_pmf_*`; AC1/ACC/
+AC Rally `Local\acpmf_*`; one physics layout, offsets from mvoof/kerb and
+live-telemetry-evo, 800 bytes): a 100 Hz thread per provider, opened only
+if present, retried every 2 s, new data by packetId, off for the session
+after 10 implausible packets. A forward-gear change fires the shift kick and
+suppresses the paddle kick; `RevBuzz`/`KerbRumble` are off by default. None
+of it has run against a game yet.
 `Ffb.ShiftKick` (gear paddles LB/RB: rumble 200 for 60 ms + a 0.25 force
 pulse for 30 ms) and `Ffb.Impact` (|Δτ| > 0.25 in 30 ms: rumble 255 for 80 ms)
 live in `Ffb/KickEffects.cs`; their rumble edges are urgent in the scheduler.

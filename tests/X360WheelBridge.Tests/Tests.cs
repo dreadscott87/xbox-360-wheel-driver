@@ -2208,5 +2208,111 @@ Console.WriteLine("Presets: baseline = code defaults, more-fight, light, merge")
 }
 
 Console.WriteLine();
+Console.WriteLine("Telemetry: physics page parsing, gear shifts, sanity rejection");
+{
+    byte[] Page(int packet, int gear, int rpm, float speed, int maxRpm = 8000, float kerb = 0, int auto = 0)
+    {
+        var b = new byte[X360WheelBridge.Telemetry.PhysicsPage.Size];
+        void I(int o, int v) => System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(o), v);
+        void F(int o, float v) => System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(b.AsSpan(o), v);
+        I(0, packet); F(4, 0.7f); I(16, gear); I(20, rpm); F(28, speed); I(264, auto); I(588, maxRpm); F(784, kerb); F(792, 0.1f);
+        return b;
+    }
+    var s0 = X360WheelBridge.Telemetry.PhysicsPage.Parse(Page(42, 5, 6200, 181.5f, 8000, 0.5f, 1));
+    Check("parse: packet, gear, rpm, speed", s0.PacketId == 42 && s0.Gear == 5 && s0.Rpm == 6200 && s0.SpeedKmh == 181.5f, $"{s0}");
+    Check("parse: max rpm, auto shifter, kerb and road vibration", s0.MaxRpm == 8000 && s0.AutoShifter && s0.KerbVibration == 0.5f && s0.RoadVibration == 0.1f, $"{s0}");
+    Check("gear encoding: raw 5 is 4th; 0 = R, 1 = N", s0.GearText == "4" && s0 with { Gear = 0 } is { GearText: "R" } && s0 with { Gear = 1 } is { GearText: "N" }, "");
+    Check("offsets: the EVO page is 800 bytes, kerbVibration at 784", X360WheelBridge.Telemetry.PhysicsPage.Size == 800 && X360WheelBridge.Telemetry.PhysicsPage.KerbVibration == 784
+        && X360WheelBridge.Telemetry.PhysicsPage.CurrentMaxRpm == 588 && X360WheelBridge.Telemetry.PhysicsPage.AutoShifterOn == 264, "");
+    var s1 = X360WheelBridge.Telemetry.PhysicsPage.Parse(Page(1, 3, 5000, 90, 0), staticMaxRpm: 7500);
+    Check("no current max rpm: the static page's is used (AC1)", s1.MaxRpm == 7500, $"{s1.MaxRpm}");
+    var shortPage = X360WheelBridge.Telemetry.PhysicsPage.Parse(Page(1, 3, 5000, 90).AsSpan(0, 300));
+    Check("a short page reads missing fields as 0", shortPage.Gear == 3 && shortPage.KerbVibration == 0 && shortPage.MaxRpm == 0, "");
+    var stat = new byte[X360WheelBridge.Telemetry.LegacyStaticPage.Size];
+    System.Text.Encoding.Unicode.GetBytes("1.9").CopyTo(stat, 0);
+    System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(stat.AsSpan(412), 9250);
+    Check("legacy static page: version and maxRpm at 412", X360WheelBridge.Telemetry.LegacyStaticPage.Version(stat) == "1.9" && X360WheelBridge.Telemetry.LegacyStaticPage.ReadMaxRpm(stat) == 9250, "");
+
+    Check("sane values pass", X360WheelBridge.Telemetry.PhysicsPage.Implausible(s0) is null, "");
+    Check("gear 40 is implausible", X360WheelBridge.Telemetry.PhysicsPage.Implausible(s0 with { Gear = 40 }) is not null, "");
+    Check("rpm 90000 is implausible", X360WheelBridge.Telemetry.PhysicsPage.Implausible(s0 with { Rpm = 90000 }) is not null, "");
+    Check("speed 2000 or NaN is implausible", X360WheelBridge.Telemetry.PhysicsPage.Implausible(s0 with { SpeedKmh = 2000 }) is not null
+        && X360WheelBridge.Telemetry.PhysicsPage.Implausible(s0 with { SpeedKmh = float.NaN }) is not null, "");
+
+    // The provider over a fake page.
+    var fake = new FakePage();
+    var log = new List<string>();
+    var prov = new X360WheelBridge.Telemetry.SharedMemoryTelemetry("evo", "test", fake, null, false, log.Add);
+    prov.Poll(0);
+    Check("absent mapping: no sample, no crash", prov.Latest is null && !prov.Disabled, "");
+    fake.Present = true;
+    prov.Poll(1000);
+    Check("retry waits 2 s", !fake.IsOpen, "");
+    fake.Data = Page(1, 3, 4000, 80);
+    prov.Poll(2000);
+    Check("opens on retry and reads", prov.Latest is { Gear: 3 } && log.Any(l => l.Contains("connected")), string.Join("|", log));
+    prov.Poll(2010);
+    Check("same packetId: still the last sample", prov.Latest is { Rpm: 4000 }, "");
+    prov.Poll(3100);
+    Check("no new packet for 1 s: stale, no sample", prov.Latest is null, "");
+    fake.Data = Page(2, 4, 4100, 85);
+    prov.Poll(3110);
+    Check("new packetId: live again", prov.Latest is { Gear: 4 }, "");
+    for (int i = 0; i < 9; i++) { fake.Data = Page(10 + i, 99, 4000, 80); prov.Poll(4000 + i * 10); }
+    Check("a few implausible packets (torn reads) do not disable it", !prov.Disabled, "");
+    fake.Data = Page(30, 99, 4000, 80); prov.Poll(4200);
+    Check("10 implausible packets in a row: disabled, one log line", prov.Disabled && log.Count(l => l.Contains("implausible")) == 1 && prov.Latest is null, string.Join("|", log));
+    fake.Data = Page(31, 3, 4000, 80); prov.Poll(4300);
+    Check("disabled stays off", prov.Latest is null, "");
+
+    // Gear shifts.
+    var te = new X360WheelBridge.Telemetry.TelemetryEffects(new TelemetryConfig());
+    X360WheelBridge.Telemetry.TelemetrySample G(int g) => s0 with { Gear = g };
+    Check("first sample: no shift", !te.Update(G(2)), "");
+    Check("1st -> 2nd: shift", te.Update(G(3)) && te.ReportsGears, "");
+    Check("same gear: no shift", !te.Update(G(3)), "");
+    Check("2nd -> 1st: shift (down)", te.Update(G(2)), "");
+    Check("1st -> N: no shift", !te.Update(G(1)), "");
+    Check("N -> 1st: no shift", !te.Update(G(2)), "");
+    Check("R: no shift", !te.Update(G(0)) && !te.Update(G(2)), "");
+    Check("telemetry gone: gears not reported (paddles back)", !te.Update(null) && !te.ReportsGears, "");
+    Check("after a gap: no shift on the first sample", !te.Update(G(5)), "");
+    var teOff = new X360WheelBridge.Telemetry.TelemetryEffects(new TelemetryConfig { GearShifts = false });
+    Check("GearShifts off: never", !teOff.Update(G(2)) && !teOff.Update(G(3)) && !teOff.ReportsGears, "");
+
+    // Kick suppression.
+    var kc = new FfbConfig { ShiftKick = true };
+    var kick = new KickEffects(kc, 0x0100);
+    kick.SuppressPaddles = true;
+    kick.OnButtons(0x0100, 0, 0);
+    Check("paddle suppressed while telemetry reports gears", kick.Shifts == 0 && kick.Rumble(10) == 0, "");
+    kick.Shift(100, 0);
+    Check("telemetry shift fires the kick", kick.Shifts == 1 && kick.Rumble(110) == kc.ShiftKickRumble, "");
+    kick.SuppressPaddles = false;
+    kick.OnButtons(0, 200, 0); kick.OnButtons(0x0100, 210, 0);
+    Check("paddles kick again without telemetry", kick.Shifts == 2, "");
+
+    // Rev buzz and kerb rumble.
+    var tc = new TelemetryConfig { RevBuzz = true, KerbRumble = true };
+    Check("telemetry effects off by default", !new TelemetryConfig().RevBuzz && !new TelemetryConfig().KerbRumble
+        && X360WheelBridge.Telemetry.TelemetryEffects.Rumble(s0 with { Rpm = 8000, KerbVibration = 1 }, new TelemetryConfig()) == 0, "");
+    Check("rev buzz: none below 92%", X360WheelBridge.Telemetry.TelemetryEffects.Rumble(s0 with { Rpm = 7000, KerbVibration = 0 }, tc) == 0, "");
+    Check("rev buzz: full at the max", X360WheelBridge.Telemetry.TelemetryEffects.Rumble(s0 with { Rpm = 8000, KerbVibration = 0 }, tc) == tc.RevBuzzLevel, "");
+    Check("kerb rumble from kerbVibration", X360WheelBridge.Telemetry.TelemetryEffects.Rumble(s0 with { Rpm = 1000, KerbVibration = 0.5f }, tc) == 100, "");
+    Check("status text", X360WheelBridge.Telemetry.TelemetryEffects.StatusText("evo", s0) == "tel evo g4 6200rpm | ", X360WheelBridge.Telemetry.TelemetryEffects.StatusText("evo", s0));
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;
+
+sealed class FakePage : X360WheelBridge.Telemetry.IPageSource
+{
+    public bool Present;
+    public byte[] Data = Array.Empty<byte>();
+    public bool IsOpen { get; private set; }
+    public bool TryOpen() => IsOpen = Present;
+    public bool Read(Span<byte> buffer) { buffer.Clear(); Data.AsSpan(0, Math.Min(Data.Length, buffer.Length)).CopyTo(buffer); return IsOpen; }
+    public void Close() => IsOpen = false;
+    public void Dispose() => Close();
+}

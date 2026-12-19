@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using X360WheelBridge.Diagnostics;
 using X360WheelBridge.Ffb;
 using X360WheelBridge.Native;
+using X360WheelBridge.Telemetry;
 using X360WheelBridge.VirtualPad;
 using X360WheelBridge.Wheel;
 
@@ -129,6 +130,14 @@ public sealed class BridgeRunner : IDisposable
             _learned = LearnedStore.Load(LearnedStore.DefaultPath);
         if (_wheelEffects is not null && (config.Ffb.ShiftKick || config.Ffb.Impact))
             _kicks = new KickEffects(config.Ffb, KickEffects.GearMask(config.Ffb));
+        // Game telemetry (shared memory): gear shifts for the kick, optional
+        // rev buzz and kerb rumble. Raw effect mode only, where they play.
+        if (_wheelEffects is not null && config.Telemetry.Enabled)
+        {
+            _telemetry = TelemetryHub.Default(Out.Line);
+            _telemetryEffects = new TelemetryEffects(config.Telemetry);
+            _telemetry.Start();
+        }
         _engine.HybridTrackUpdateHz = config.Ffb.HybridTrackUpdateHz;
         ModeDescription = config.Ffb.Mode == FfbMode.Console
             ? _engine.ConsoleActive
@@ -290,6 +299,20 @@ public sealed class BridgeRunner : IDisposable
                                      "Check the spring's sign with: WheelBridge spring 0.3 6000 0.5");
                         }
                     }
+                    if (_telemetry is not null && _telemetryEffects is not null)
+                    {
+                        var sample = _telemetry.Current?.Sample;
+                        bool shifted = _telemetryEffects.Update(sample);
+                        if (_kicks is not null)
+                        {
+                            // Telemetry knows the real gear (automatics too): it
+                            // fires the kick, and the paddles alone do not.
+                            _kicks.SuppressPaddles = _telemetryEffects.ReportsGears;
+                            if (shifted)
+                                _kicks.Shift(nowMs, motion.Position);
+                        }
+                        (_backend as RawBackend)?.SetTelemetryRumble(TelemetryEffects.Rumble(sample, _config.Telemetry));
+                    }
                     if (_kicks is not null)
                     {
                         // One-shot jolts, outside the engine's rise and slew limits.
@@ -304,7 +327,7 @@ public sealed class BridgeRunner : IDisposable
                     // Texture on the rumble motors, alongside the steering
                     // torque (raw Effect mode only; elsewhere the rumble
                     // channels already carry the torque).
-                    if ((_rumbleTexture || _forwardRumble || _kicks is not null) && _backend is RawBackend { EffectOutput: not null } raw)
+                    if ((_rumbleTexture || _forwardRumble || _kicks is not null || _telemetry is not null) && _backend is RawBackend { EffectOutput: not null } raw)
                     {
                         var (small, big) = _engine.Rumble;
                         raw.SetRumble(small, big);
@@ -605,6 +628,7 @@ public sealed class BridgeRunner : IDisposable
                             (_rumbleTexture ? $"rmb {raw.LastRumble.Small,3}/{raw.LastRumble.Big,3} " : "")
                           : "") +
                       (_engine.HybridActive ? HybridStatusText(_engine.Hybrid) : "") +
+                      (_telemetry?.Current is { } tel ? TelemetryEffects.StatusText(tel.Provider.Name, tel.Sample) : "") +
                       (_engine.ConsoleActive ? ConsoleForce.StatusText(_engine.ConsoleKs, _config.Ffb.ConsoleSpringSource,
                           _config.Ffb.ConsoleAutoGain ? _engine.ConsoleScale : null,
                           _config.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect ? null : _engine.ConsoleGainStepsPerSecond) : "") +
@@ -661,6 +685,12 @@ public sealed class BridgeRunner : IDisposable
             Out.Line($"  Could not save {_learned.Path}: {error}");
     }
     private readonly KickEffects? _kicks;
+    private readonly TelemetryHub? _telemetry;
+    private readonly TelemetryEffects? _telemetryEffects;
+
+    /// <summary>For the header: the telemetry providers, or why there are none.</summary>
+    public string TelemetryDescription => _telemetry?.Description
+        ?? (_config.Telemetry.Enabled ? "off (needs raw effect mode)" : "off (Telemetry.Enabled false)");
     private byte? _autocentreSent;
     private long _autocentreSetups = -1;
 
@@ -782,6 +812,7 @@ public sealed class BridgeRunner : IDisposable
             try { _pad.Submit(PadReport.Neutral); } catch { }
         }
         _padRumbleLog?.Dispose();
+        _telemetry?.Dispose();
         SaveLearned();
         _ffbBridge.Dispose();
     }

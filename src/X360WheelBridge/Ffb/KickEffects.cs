@@ -54,7 +54,22 @@ public sealed class KickEffects
     {
         ushort pressed = (ushort)(buttons & ~_lastButtons & _gearMask);
         _lastButtons = buttons;
-        if (!_config.ShiftKick || pressed == 0)
+        if (pressed == 0 || SuppressPaddles)
+            return;
+        Shift(nowMs, steering);
+    }
+
+    /// <summary>
+    /// True while telemetry reports the gear: the kick then comes from
+    /// <see cref="Shift"/> on a real gear change, and a paddle press alone
+    /// does nothing, so one shift cannot kick twice.
+    /// </summary>
+    public bool SuppressPaddles { get; set; }
+
+    /// <summary>A gear change (from a paddle, or from telemetry): starts the kick.</summary>
+    public void Shift(double nowMs, double steering)
+    {
+        if (!_config.ShiftKick)
             return;
         Shifts++;
         _shiftRumbleUntil = nowMs + _config.ShiftKickMs;

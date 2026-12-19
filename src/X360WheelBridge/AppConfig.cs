@@ -656,6 +656,34 @@ public sealed class PadConfig
     public List<string>? Buttons { get; set; }
 }
 
+/// <summary>
+/// Game telemetry (shared memory) for effects the force signal cannot give:
+/// Assetto Corsa EVO, and AC1 / ACC / AC Rally (Telemetry/).
+/// </summary>
+public sealed class TelemetryConfig
+{
+    /// <summary>Read game telemetry when a supported game is running. Off: never opened.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Fire Ffb.ShiftKick on a gear change seen in telemetry (automatic gearboxes too); the paddle kick is suppressed meanwhile.</summary>
+    public bool GearShifts { get; set; } = true;
+
+    /// <summary>Small rumble motor rises near the rev limit. Off by default (unverified).</summary>
+    public bool RevBuzz { get; set; } = false;
+
+    /// <summary>RevBuzz: share of the max rpm where it starts (0.5-0.99); full at the max.</summary>
+    public double RevBuzzFrom { get; set; } = 0.92;
+
+    /// <summary>RevBuzz: small-motor level at the max rpm, 0-255.</summary>
+    public int RevBuzzLevel { get; set; } = 140;
+
+    /// <summary>Small rumble motor from the game's kerbVibration. Off by default (unverified).</summary>
+    public bool KerbRumble { get; set; } = false;
+
+    /// <summary>KerbRumble: small-motor level at kerbVibration 1.0, 0-255.</summary>
+    public int KerbRumbleLevel { get; set; } = 200;
+}
+
 /// <summary>Input handling that is not specific to one axis.</summary>
 public sealed class InputConfig
 {
@@ -738,6 +766,7 @@ public sealed class AppConfig
     public FfbConfig Ffb { get; set; } = new();
     public InputConfig Input { get; set; } = new();
     public PadConfig Pad { get; set; } = new();
+    public TelemetryConfig Telemetry { get; set; } = new();
 
     /// <summary>Print a live status line while running.</summary>
     public bool ShowStatusLine { get; set; } = true;
@@ -901,6 +930,9 @@ public sealed class AppConfig
         Ffb.ShiftKickForce = Math.Clamp(Ffb.ShiftKickForce, 0.0, 1.0);
         Ffb.ImpactThreshold = Math.Clamp(Ffb.ImpactThreshold, 0.01, 2.0);
         Ffb.ImpactRumble = Math.Clamp(Ffb.ImpactRumble, 0, 255);
+        Telemetry.RevBuzzFrom = Math.Clamp(Telemetry.RevBuzzFrom, 0.5, 0.99);
+        Telemetry.RevBuzzLevel = Math.Clamp(Telemetry.RevBuzzLevel, 0, 255);
+        Telemetry.KerbRumbleLevel = Math.Clamp(Telemetry.KerbRumbleLevel, 0, 255);
         Ffb.ImpactMs = Math.Clamp(Ffb.ImpactMs, 0, 1000);
         Ffb.RumbleFloorPercent = Math.Clamp(Ffb.RumbleFloorPercent, 0.0, 100.0);
         Input ??= new InputConfig();

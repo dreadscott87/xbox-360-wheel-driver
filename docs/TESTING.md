@@ -276,6 +276,12 @@ wheel (−127…127, + = right).
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
   shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
   and report whether it still bounces.
+- **telemetry** (EVO): the header's `Telemetry:` line, then on track the
+  status shows `tel evo g… …rpm` and a `Telemetry: … connected` line. With
+  the automatic gearbox: a kick on each shift? With paddles: one kick per
+  shift, not two? A line saying `implausible data` means the layout is
+  wrong for this EVO version: report it with the game version. Then try
+  `"Telemetry": { "RevBuzz": true, "KerbRumble": true }`.
 - **presets**: `WheelBridge preset` lists them; `WheelBridge preset
   more-fight`, restart `run`, compare with `preset baseline` and `light`.
   Check the rest of `config.json` (e.g. `InvertForce`) was left alone.

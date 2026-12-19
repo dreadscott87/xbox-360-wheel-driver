@@ -634,6 +634,7 @@ public sealed class RawBackend : IWheelBackend
         b = Math.Max(b, _externalBig);
         // Ffb.ShiftKick / Ffb.Impact: absolute levels, not scaled by RumbleGain.
         byte kick = _kickRumble;
+        s = Math.Max(s, _telemetrySmall);
         s = Math.Max(s, kick);
         b = Math.Max(b, kick);
         bool kickEdge = kick != _kickSent;
@@ -646,6 +647,11 @@ public sealed class RawBackend : IWheelBackend
 
     /// <summary>Shift kick / impact rumble on both motors (0 = none), combined on the next <see cref="SetRumble"/>; its start and end go out first.</summary>
     public void SetKickRumble(byte level) => _kickRumble = level;
+
+    private volatile byte _telemetrySmall;
+
+    /// <summary>Telemetry rumble (rev buzz, kerbs) on the small motor, absolute 0-255; the louder wins.</summary>
+    public void SetTelemetryRumble(byte small) => _telemetrySmall = small;
 
     private volatile byte _externalSmall, _externalBig;
 

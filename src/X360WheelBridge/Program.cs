@@ -80,6 +80,7 @@ if (noFfbFlag)
     config.Ffb.RumbleMode = RumbleMode.Off;
     config.Ffb.ShiftKick = false;
     config.Ffb.Impact = false;
+    config.Telemetry.Enabled = false;
 }
 config.Validate();
 
@@ -419,6 +420,7 @@ int RunBridge()
             }
             Console.WriteLine($"Force:   {runner.ModeDescription}");
             Console.WriteLine($"Damping: {runner.DampingDescription}");
+            Console.WriteLine($"Telemetry: {runner.TelemetryDescription}");
             if (backend is RawBackend { EffectOutput: not null })
                 Console.WriteLine($"Slots:  {EffectForceOutput.DescribeSlots(config.Ffb)}");
             foreach (string problem in runner.ButtonAxisProblems)
