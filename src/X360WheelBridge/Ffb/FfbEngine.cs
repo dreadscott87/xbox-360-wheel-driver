@@ -138,7 +138,10 @@ public sealed class FfbEngine
             switch (type)
             {
                 case FfbPacketType.SetEffect: SetEffect(packet); break;
-                case FfbPacketType.SetConstantForce: SetConstantForce(packet); break;
+                case FfbPacketType.SetConstantForce:
+                    SetConstantForce(packet);
+                    if (double.IsNaN(_constantPendingMs)) _constantPendingMs = nowMs;   // run --latency
+                    break;
                 case FfbPacketType.SetRampForce: SetRampForce(packet); break;
                 case FfbPacketType.SetPeriodic: SetPeriodic(packet); break;
                 case FfbPacketType.SetCondition: SetCondition(packet); break;
@@ -652,6 +655,8 @@ public sealed class FfbEngine
             if (active == 0 && _config.IdleSpringGain > 0)
                 total = -wheel.Position * _config.IdleSpringGain;
 
+            _lastGameTorque = total;
+
             // Hybrid: the centring part goes to a spring on the wheel, only
             // the residual stays on the constant effect.
             if (HybridActive)
@@ -702,6 +707,27 @@ public sealed class FfbEngine
     public bool HybridActive { get; set; }
 
     private readonly HybridForce _hybrid;
+
+    private double _lastGameTorque;
+    private double _constantPendingMs = double.NaN;
+
+    /// <summary>
+    /// The game's force from the last ComputeTorque, in the wheel's frame
+    /// (after InvertForce and the gains), before Hybrid, the bridge damper
+    /// and the slew limit. For the latency loop estimate.
+    /// </summary>
+    public double LastGameTorque
+    {
+        get { lock (_gate) return _lastGameTorque; }
+    }
+
+    /// <summary>
+    /// When the oldest constant-force update not yet turned into an OUT
+    /// packet arrived from vJoy (the caller's clock), or NaN. run --latency.
+    /// </summary>
+    public double ConstantPendingMs => Volatile.Read(ref _constantPendingMs);
+
+    public void ClearConstantPending() => Volatile.Write(ref _constantPendingMs, double.NaN);
 
     /// <summary>Hybrid Track: spring blocks per second (50, or 25 after the wheel rejects blocks).</summary>
     public double HybridTrackUpdateHz

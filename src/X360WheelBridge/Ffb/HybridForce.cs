@@ -31,7 +31,7 @@ namespace X360WheelBridge.Ffb;
 ///    (in the pits, stationary, menus) or no effect plays, so the wheel is
 ///    not stiff out of the car.
 /// 4. Residual: the game torque minus the share of it the published spring
-///    is expected to produce, low-passed at Ffb.HybridResidualFilterHz and
+///    is expected to produce, low-passed at Ffb.HybridResidualHz and
 ///    scaled by Ffb.HybridResidualGain. It still carries cornering load that
 ///    the spring's centre does not, kerbs and slides.
 /// 5. With Ffb.HybridLimitSum the residual is clamped so spring + constant
@@ -276,8 +276,8 @@ public sealed class HybridForce
         double spring = SpringForce(Spring, theta, _config);
         double covered = _publishedScale > 0 ? spring / _publishedScale : 0;
         double residual = tau - covered;
-        _residual = _config.HybridResidualFilterHz > 0
-            ? FfbEngine.LowPass(_residual, residual, _config.HybridResidualFilterHz, dt)
+        _residual = _config.HybridResidualHz > 0
+            ? FfbEngine.LowPass(_residual, residual, _config.HybridResidualHz, dt)
             : residual;
         double output = _residual * _config.HybridResidualGain;
         if (_config.HybridLimitSum)

@@ -146,8 +146,12 @@ public sealed class EffectForceOutput
     /// Sets the force, -127..127. Call this every FFB tick even when the
     /// value has not changed: it also keeps the effect alive.
     /// </summary>
+    /// <summary>The magnitude asked for on the last <see cref="Update"/> (sent or not).</summary>
+    public sbyte LastRequested { get; private set; }
+
     public void Update(sbyte magnitude)
     {
+        LastRequested = magnitude;
         double now = _clock.Elapsed.TotalMilliseconds;
 
         if (_needsSetup || !_active)

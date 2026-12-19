@@ -205,14 +205,14 @@ public sealed class FfbConfig
     /// loop delay and can stop the hands-off oscillation. 0..1 (coefficient
     /// 127 at 1.0); 0 turns it off. Bench measurements [x360tw] found the
     /// wheel's damper weak even at full, so 0.5-1.0 may be needed.
-    /// Not set (null): 1.0 for Hybrid Track (on hardware, 1.0 clearly
-    /// helped), else 0.3. See <see cref="WheelDamperInUse"/>.
+    /// Not set (null): 1.0 in Hybrid (on hardware, 1.0 clearly helped),
+    /// else 0.3. See <see cref="WheelDamperInUse"/>.
     /// </summary>
     public double? WheelDamper { get; set; }
 
     /// <summary>The on-wheel damper actually used: <see cref="WheelDamper"/>, or its mode default.</summary>
     public double WheelDamperInUse =>
-        WheelDamper ?? (Mode == FfbMode.Hybrid && HybridStyle == HybridStyle.Track ? 1.0 : 0.3);
+        WheelDamper ?? (Mode == FfbMode.Hybrid ? 1.0 : 0.3);
 
     /// <summary>
     /// Play the game's own condition effects (spring, damper, inertia,
@@ -238,11 +238,14 @@ public sealed class FfbConfig
     public FfbMode Mode { get; set; } = FfbMode.Direct;
 
     /// <summary>
-    /// Hybrid: Track (default) moves a linear on-wheel spring's centre every
-    /// tick so it gives the game's torque at the rim's position; Fit fits a
-    /// centring law and plays that (the first Hybrid design).
+    /// Hybrid: Fit (default) fits the game's centring law and plays it as an
+    /// on-wheel spring. Track (experimental, flawed) moves a linear spring's
+    /// centre every tick so it gives the game's torque at the rim's position:
+    /// with the force near zero the centre is the rim itself, so nothing
+    /// holds the rim, and any outward error in the centre makes it ratchet
+    /// to the lock (seen on hardware).
     /// </summary>
-    public HybridStyle HybridStyle { get; set; } = HybridStyle.Track;
+    public HybridStyle HybridStyle { get; set; } = HybridStyle.Fit;
 
     /// <summary>
     /// Sign of the on-wheel spring's centre byte against the steering: +1
@@ -304,8 +307,17 @@ public sealed class FfbConfig
     /// <summary>Hybrid: scale on the residual (game torque minus the spring's share) sent as constant force.</summary>
     public double HybridResidualGain { get; set; } = 0.5;
 
-    /// <summary>Hybrid: low-pass corner on the residual, Hz; 0 = unfiltered. Keeps it from carrying the 5 Hz loop.</summary>
-    public double HybridResidualFilterHz { get; set; } = 4.0;
+    /// <summary>
+    /// Hybrid Fit: low-pass corner on the residual, Hz; 0 = off. It was
+    /// meant to keep the residual from carrying the 5 Hz loop, but a
+    /// one-pole filter at 4 Hz lags 51 degrees (about 28 ms) at 5 Hz, which
+    /// adds to the loop delay. Try 0, or 10 and up.
+    /// </summary>
+    public double HybridResidualHz { get; set; } = 4.0;
+
+    /// <summary>Old name of <see cref="HybridResidualHz"/>, still read from older configs.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? HybridResidualFilterHz { get => null; set { if (value is { } v) HybridResidualHz = v; } }
 
     /// <summary>Hybrid: the centring fit's memory, ms (a sample's weight falls by e in this time).</summary>
     public double HybridWindowMs { get; set; } = 400;
@@ -648,7 +660,7 @@ public sealed class AppConfig
         Ffb.HybridLoadGain = Math.Clamp(Ffb.HybridLoadGain, 0.0, 4.0);
         Ffb.HybridSpringSaturation = Math.Clamp(Ffb.HybridSpringSaturation, 0.0, 1.0);
         Ffb.HybridResidualGain = Math.Clamp(Ffb.HybridResidualGain, 0.0, 2.0);
-        Ffb.HybridResidualFilterHz = Ffb.HybridResidualFilterHz <= 0 ? 0 : Math.Clamp(Ffb.HybridResidualFilterHz, 0.5, 50.0);
+        Ffb.HybridResidualHz = Ffb.HybridResidualHz <= 0 ? 0 : Math.Clamp(Ffb.HybridResidualHz, 0.5, 50.0);
         Ffb.HybridWindowMs = Math.Clamp(Ffb.HybridWindowMs, 100.0, 3000.0);
         Ffb.HybridFitLagMs = Math.Clamp(Ffb.HybridFitLagMs, 0.0, 200.0);
         Ffb.HybridFadeBelow = Math.Clamp(Ffb.HybridFadeBelow, 0.0, 0.5);

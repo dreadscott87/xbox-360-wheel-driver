@@ -642,6 +642,18 @@ through the `ForceMapper` window. +MM turns the rim right **[hw]**.
   0.5` and `-0.5`, which print a verdict. `Ffb.SpringCentreSign` /
   `SpringCentreScale` take the measured result, and `Ffb.SpringRunawayMs`
   guards the session meanwhile.
+- **Spring centre measured [hw]** (2026-12-19, `spring 0.3 9000 0.5`):
+  the rim settled at +0.516 for centre byte `40` (+0.5). So the sign is as
+  assumed, and the scale is about 1.03, within the friction of the test.
+  With centre 0 the rim snapped to the centre. The Track runaway was
+  therefore not a mirrored centre. It was the design: with the force near
+  zero the centre is the rim itself, and a slightly outward centre walks
+  the rim to the lock (−0.73 to −0.98 in about 9 s, coefficient 13, twice,
+  from the dump). Track is now experimental, and Fit is the default.
+- **Loop delay [hw]:** in two Direct EVO sessions, cross-correlating the
+  steering (IN) with the constant magnitude (OUT `08 01`) puts the force
+  about 30–45 ms after the steering, with a broad peak. `run --latency`
+  splits that up.
 - **The spring's linearity** is assumed from the condition block's
   DirectInput layout **[unverified]**. Hybrid mode's progressive spring
   does not rely on the wheel having a curve. It re-sends the coefficient as

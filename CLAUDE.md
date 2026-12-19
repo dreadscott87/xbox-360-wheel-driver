@@ -73,15 +73,17 @@ gentle re-init. XInput can only rumble.
 Even `WheelDamper` 1.0 did not stop EVO's loop on hardware, so
 `Ffb.Mode = Hybrid` (`Ffb/HybridForce.cs`, `Ffb/CentringModel.cs`) fits the
 game's centring law online and plays it as an on-wheel spring (index 7),
-sending only the filtered residual as constant force. `HybridStyle` Track (the default)
-drops the fit: a linear spring of stiffness base + load × |force| whose
+sending only the filtered residual as constant force. `HybridStyle` Fit is the default; Track (experimental, flawed: with no
+force its centre is the rim itself, and a slightly outward centre ratchets
+the rim to the lock, seen on hardware) drops the fit: a linear spring of stiffness base + load × |force| whose
 centre is moved every tick (up to 50 Hz) so it gives the game's force at
 the rim, with no constant force; `Fit` keeps the fit (with progressive and
-load stiffening). On hardware Track pinned the rim at
-the left lock (PROTOCOL.md 4.0.10): the centre byte's sign/scale is now
+load stiffening). The bench measured the centre
+byte's sign as assumed and its scale as ~1.03 (PROTOCOL.md 4.0.10); it is
 configurable (`SpringCentreSign`/`Scale`, one conversion,
 `HybridForce.CentreToByte`), `spring <c> <ms> <centre>` measures it, and
-`SpringRunawayMs` falls back to Direct on a runaway. Unset `WheelDamper` is 1.0 in Track; `Ffb.WheelFriction`
+`SpringRunawayMs` falls back to Direct on a runaway. Unset `WheelDamper` is 1.0 in Hybrid. `run --latency` prints where the
+loop's time goes (`Diagnostics/LatencyProbe.cs`); `Ffb.WheelFriction`
 (index 8) adds weight. Both are unverified on hardware; `Direct` stays the
 default. Periodic effects are still collapsed into the one torque on the host.
 

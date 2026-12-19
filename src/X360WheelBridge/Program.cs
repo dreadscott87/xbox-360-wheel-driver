@@ -41,6 +41,7 @@ bool interactiveFlag = HasFlag("interactive");
 bool rightChannelFlag = HasFlag("right");
 string? backendOption = Option("backend");
 string? dumpInOption = Option("dump-in");
+bool latencyFlag = HasFlag("latency");
 
 AppConfig config;
 string configPath;
@@ -317,6 +318,14 @@ int RunBridge()
                               (config.CombinedPedalsAxis.Equals("none", StringComparison.OrdinalIgnoreCase)
                                   ? "" : $", combined {config.CombinedPedalsAxis}") +
                               $"; buttons as axes: {runner.ButtonAxesDescription}");
+            if (latencyFlag)
+            {
+                runner.EnableLatency();
+                Console.WriteLine("Latency: a summary line every second, ms median/p95: in->vjoy (report received -> " +
+                                  "steering axis written), ffb->out (vJoy constant update -> 08 01 written), out->ack " +
+                                  "(effect packet -> ACK), in-interval (between reports), write (WritePipe blocking), " +
+                                  "loop (steering change -> game force change, 10 s cross-correlation; radio not included).");
+            }
             Console.WriteLine($"Force:   {runner.ModeDescription}");
             Console.WriteLine($"Damping: {runner.DampingDescription}");
             foreach (string problem in runner.ButtonAxisProblems)
@@ -450,6 +459,9 @@ void PrintUsage()
                              input report, plus non-status packets.
           --dump-in <file>   run (raw): append every IN packet (raw, before any
                              parsing) and OUT packet to <file>, timestamped.
+          --latency          run: print where the loop's time goes, once a second
+                             (input path, output path, ACK round trip, report
+                             interval, write time, loop estimate).
           --deep             discover: also try undocumented command bytes.
           --interactive      discover: ask after each candidate whether you felt it.
           --right            characterize: sweep the right channel instead of the left.

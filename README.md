@@ -226,11 +226,11 @@ The settings that matter most:
 | `Ffb.MinForcePercent` | `0` | Raise if small forces do nothing — the motor has stiction to overcome. |
 | `Ffb.OutputMode` | `Bidirectional` | How torque maps onto the output channels. |
 | `Ffb.IdleSpringGain` | `0` | Synthetic centring when no game effect is playing. |
-| `Ffb.WheelDamper` | not set | Not set: 1.0 in Hybrid Track (it clearly helped on hardware), else 0.3. Raw mode: a damper effect played by the wheel itself, all session (0–1, 0 = off). No loop delay, so it can calm the hands-off oscillation where a PC-side damper cannot. The wheel's damper is weak, so 0.5–1.0 may be needed. Try it on the bench with `WheelBridge damper 0.5`. |
+| `Ffb.WheelDamper` | not set | Not set: 1.0 in Hybrid (it clearly helped on hardware), else 0.3. Raw mode: a damper effect played by the wheel itself, all session (0–1, 0 = off). No loop delay, so it can calm the hands-off oscillation where a PC-side damper cannot. The wheel's damper is weak, so 0.5–1.0 may be needed. Try it on the bench with `WheelBridge damper 0.5`. |
 | `Ffb.NativeConditions` | `true` | Raw mode: the game's own spring, damper, inertia and friction effects are played by the wheel instead of being computed on the PC. |
 | `Ffb.WheelFriction` | `0.2` | Raw mode: a friction effect played by the wheel itself, all session, for weight in the rim (0–1, 0 = off). |
 | `Ffb.Mode` | `Direct` | `Direct`: the game's whole force goes through the constant effect. `Hybrid` (raw mode): the game's centring is fitted online and played as a spring on the wheel, with no loop delay; only the rest (cornering load beyond the spring, kerbs, slides) goes through the constant effect. See "Hybrid force feedback" below. |
-| `Ffb.HybridStyle` | `Track` | Hybrid: `Track` keeps a plain linear spring on the wheel and moves its centre every tick to c = steering + game force / stiffness. At the rim's position it then gives exactly the game's force, and any movement away from there meets the wheel's own restoring force at once. `Fit` is the first design: an online fit of the game's centring law (the settings below marked Fit). |
+| `Ffb.HybridStyle` | `Fit` | Hybrid: `Fit` fits the game's centring law online and plays it as a spring on the wheel. `Track` is **experimental and flawed** (see "Hybrid Track" below); don't use it for driving. |
 | `Ffb.SpringCentreSign` | `1` | Hybrid: sign of the on-wheel spring's centre byte against the steering (−1 mirrors it). Measure with `WheelBridge spring 0.3 6000 0.5`. |
 | `Ffb.SpringCentreScale` | `1` | Hybrid: scale of the centre byte (byte = centre × sign × scale × 127). The spring bench command suggests a value. |
 | `Ffb.SpringRunawayMs` | `300` | Hybrid safety: the rim at a lock (\|steering\| > 0.9) this long while the game pulls the other way, or the spring pushing outward there, switches the spring off and falls back to Direct for the session (`SAFETY: spring runaway` in the log). 0 = off. |
@@ -245,7 +245,7 @@ The settings that matter most:
 | `Ffb.HybridLoadGain` | `0.5` | Hybrid: stiffening with load. The coefficient is multiplied by 1 + this × the game's smoothed force level (0–1), so a fast, high-grip corner is stiffer than a slow one. 0 = off. |
 | `Ffb.HybridSpringSaturation` | `1.0` | Hybrid: largest force the spring may give (0–1). |
 | `Ffb.HybridResidualGain` | `0.5` | Hybrid: scale on what is left of the game's force after the spring. Higher means more corner force but more loop gain. |
-| `Ffb.HybridResidualFilterHz` | `4` | Hybrid: low-pass on that residual, Hz (0 = off), so it cannot carry the 5 Hz loop. Rumble texture still comes from the unfiltered game force. |
+| `Ffb.HybridResidualHz` | `4` | Hybrid Fit: low-pass on that residual, Hz (0 = off). Careful: at 5 Hz a 4 Hz filter lags 51° (about 28 ms), which adds to the loop delay that causes the bounce. Try 0 (off) or 10+. The old name `HybridResidualFilterHz` is still read. Rumble texture still comes from the unfiltered game force. |
 | `Ffb.HybridWindowMs` | `400` | Hybrid: memory of the centring fit. |
 | `Ffb.HybridFitLagMs` | `30` | Hybrid: the game's force is fitted against the steering this long ago. |
 | `Ffb.HybridFadeBelow` | `0.03` | Hybrid: below this game-force level the spring fades out (stationary, pits, menus). |
@@ -534,7 +534,15 @@ back, so anything the PC adds arrives late.
 - **Keep `Ffb.OverallGain` at 1.0 and `Ffb.MinForcePercent` at 0** until it
   is stable. Both raise the loop gain.
 
-**Hybrid Track (`HybridStyle`, the default).** No model and no fit: each
+**Hybrid Track (`"HybridStyle": "Track"`): experimental, and flawed.** On
+hardware it ratcheted the rim to the lock twice: −0.73 to −0.98 over about
+9 s, with coefficient 13 and the game's force near zero. The reason is in
+the design. With no force, the centre is put at the rim itself (c = θ), so
+nothing holds the rim where it is. Any small outward error in the centre
+(the measured centre scale is about 1.03, not 1) then places each new
+centre a little beyond the rim, and the rim follows it, update by update,
+to the lock. Fit, the default, does not move the centre with the rim.
+How Track works: No model and no fit: each
 tick the spring's stiffness is `HybridTrackBase` + `HybridTrackLoadGain` ×
 the game's force level, and its centre is put where the spring gives the
 game's force at the rim's position. The status line reads, for example,

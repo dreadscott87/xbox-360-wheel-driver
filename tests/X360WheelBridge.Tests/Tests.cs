@@ -1240,13 +1240,13 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
 Console.WriteLine();
 Console.WriteLine("Hybrid Track: a linear spring re-centred to give the game's force");
 {
-    var cfg = new FfbConfig { Mode = FfbMode.Hybrid };   // Track is the default style
-    Check("HybridStyle defaults to Track", cfg.HybridStyle == HybridStyle.Track, "");
+    var cfg = new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Track };
+    Check("HybridStyle defaults to Fit (Track is experimental)", new FfbConfig().HybridStyle == HybridStyle.Fit, "");
     Near("defaults: base 0.1", cfg.HybridTrackBase, 0.1, 1e-12);
     Near("defaults: load gain 1.2", cfg.HybridTrackLoadGain, 1.2, 1e-12);
     Near("WheelDamper unset: 1.0 in Track", cfg.WheelDamperInUse, 1.0, 1e-12);
     Near("WheelDamper unset: 0.3 in Direct", new FfbConfig().WheelDamperInUse, 0.3, 1e-12);
-    Near("WheelDamper unset: 0.3 in Fit", new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit }.WheelDamperInUse, 0.3, 1e-12);
+    Near("WheelDamper unset: 1.0 in Fit too", new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit }.WheelDamperInUse, 1.0, 1e-12);
     Near("WheelDamper set: as set", new FfbConfig { Mode = FfbMode.Hybrid, WheelDamper = 0.5 }.WheelDamperInUse, 0.5, 1e-12);
 
     // Stiffness: linear in load, capped.
@@ -1309,7 +1309,7 @@ Console.WriteLine("Hybrid Track: a linear spring re-centred to give the game's f
     Check("no effect playing: spring at base, centred on the rim",
         hy.Spring is { } m && m.RightCoeff == WheelProtocol.ToSigned(0.1) && Math.Abs(m.Center - WheelProtocol.ToSigned(0.2)) <= 1, $"{hy.Spring}");
 
-    var withDetail = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, HybridTrackResidualGain = 1.0 });
+    var withDetail = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, HybridTrackResidualGain = 1.0, HybridStyle = HybridStyle.Track });
     withDetail.Update(-0.2, 0.0, true, 0.01, 0);
     double detail = withDetail.Update(-0.6, 0.0, true, 0.01, 5);   // inside the 20 ms gap: the spring still gives about -0.2
     Check("HybridTrackResidualGain: the constant carries what the spring has not caught up with",
@@ -1321,6 +1321,7 @@ Console.WriteLine("Hybrid Track: a linear spring re-centred to give the game's f
         var c = Plain();
         c.InvertForce = true;
         c.Mode = track ? FfbMode.Hybrid : FfbMode.Direct;
+        c.HybridStyle = HybridStyle.Track;
         var e = new FfbEngine(c) { HybridActive = track };
         e.ApplyEffectReport(new FfbEffReport
         {
@@ -1357,7 +1358,7 @@ Console.WriteLine("Spring centre conversion and the runaway guard");
     Check("the spring block uses the conversion (centre byte mirrored)", blockM.Center == -51, $"{blockM}");
     Near("the force model reads it back: still pulls toward +0.4 in steering units",
         HybridForce.SpringForce(blockM, 0.0, mirrored), 0.5 * 0.4, 0.01);
-    var trackM = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, SpringCentreSign = -1 });
+    var trackM = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, SpringCentreSign = -1, HybridStyle = HybridStyle.Track });
     for (int i = 0; i < 50; i++) trackM.Update(-0.3, 0.2, true, 0.01, i * 10);
     Near("Track with a mirrored centre: the model still gives tau at the rim",
         HybridForce.SpringForce(trackM.Spring, 0.2, new FfbConfig { SpringCentreSign = -1 }), -0.3, 0.02);
@@ -1371,7 +1372,7 @@ Console.WriteLine("Spring centre conversion and the runaway guard");
     Check("verdict: barely moved = inconclusive", BenchVerdicts.SpringVerdict(0.3, 0.31, 0, null).Contains("inconclusive"), "");
 
     // Runaway guard: the hardware case. Rim pinned at -1, the game asking right.
-    var guarded = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid });
+    var guarded = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Track });
     double outp = 0;
     int trippedAt = -1;
     for (int i = 0; i < 100; i++)
@@ -1388,16 +1389,54 @@ Console.WriteLine("Spring centre conversion and the runaway guard");
     Check("... for the rest of the session (Reset does not clear it)", guarded.SafetyTrip is not null && guarded.Spring is null, "");
 
     // Ordinary driving never trips: weaving within +-0.6.
-    var normal = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid });
+    var normal = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Track });
     for (int i = 0; i < 1000; i++)
     {
         double th = 0.6 * Math.Sin(2 * Math.PI * 0.4 * i * 0.01);
         normal.Update(-0.8 * th, th, true, 0.01, i * 10);
     }
     Check("ordinary driving (within +-0.6) never trips", normal.SafetyTrip is null, normal.SafetyTrip ?? "");
-    var off = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, SpringRunawayMs = 0 });
+    var off = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, SpringRunawayMs = 0, HybridStyle = HybridStyle.Track });
     for (int i = 0; i < 100; i++) off.Update(+1.0, -1.0, true, 0.01, i * 10);
     Check("SpringRunawayMs 0: the guard is off", off.SafetyTrip is null, "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Latency probe");
+{
+    var st = new LatencyStats();
+    foreach (var v in new[] { 5.0, 1.0, 3.0, 2.0, 4.0 }) st.Add(v);
+    st.Add(-1);   // dropped
+    var (n, med, p95) = st.TakeSummary();
+    Check("stats: count, median 3, p95 4.8", n == 5 && Math.Abs(med - 3) < 1e-9 && Math.Abs(p95 - 4.8) < 1e-9, $"{n} {med} {p95}");
+    Check("stats: emptied after a summary", st.TakeSummary().Count == 0, "");
+
+    // The loop estimate: force = -k x the steering change 40 ms (4 ticks) earlier, plus noise.
+    var lag = new LagEstimator(1000);
+    var rng = new Random(3);
+    var steer = new double[1100];
+    for (int i = 1; i < steer.Length; i++) steer[i] = steer[i - 1] + (rng.NextDouble() - 0.5) * 0.02;
+    double lastForce = 0;
+    for (int i = 5; i < steer.Length; i++)
+    {
+        double force = -0.8 * steer[i - 4] + (rng.NextDouble() - 0.5) * 0.002;
+        lag.Add(steer[i] - steer[i - 1], force - lastForce);
+        lastForce = force;
+    }
+    var (best, r) = lag.Estimate(20);
+    Check("loop estimate finds the 4-tick (40 ms) delay", best == 4, $"lag {best}, r {r:0.00}");
+    Check("... anti-correlated (centring)", r < -0.5, $"{r:0.00}");
+    Check("too few samples: no estimate", new LagEstimator(1000).Estimate(20).Lag == -1, "");
+
+    var probe = new LatencyProbe();
+    probe.OnAckablePacketSent(100);
+    probe.OnAckablePacketSent(102);
+    probe.OnAck(108);
+    Check("ACK matched first in, first out: 8 ms, one still awaiting", probe.AwaitingAck == 1, $"{probe.AwaitingAck}");
+    probe.OnAck(1000);   // the second is more than 500 ms old: lost, and this ACK has nothing to match
+    string line = probe.SummaryLine(10);
+    Check("summary line: out->ack 8.0, one lost", line.Contains("out->ack 8.0/8.0") && line.Contains("lost 1"), line);
+    Check("summary line says the write is synchronous with no ACK wait", line.Contains("no ACK wait"), "");
 }
 
 Console.WriteLine();

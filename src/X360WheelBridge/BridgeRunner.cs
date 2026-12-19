@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using X360WheelBridge.Diagnostics;
 using X360WheelBridge.Ffb;
 using X360WheelBridge.Native;
 using X360WheelBridge.VirtualPad;
@@ -100,7 +101,7 @@ public sealed class BridgeRunner : IDisposable
             : _engine.HybridActive
                 ? $"Hybrid: centring fitted and played as an on-wheel spring (effect {EffectForceOutput.HybridSpringIndex}, " +
                   $"gain {config.Ffb.HybridSpringGain:0.00}); residual x{config.Ffb.HybridResidualGain:0.00}" +
-                  (config.Ffb.HybridResidualFilterHz > 0 ? $" below {config.Ffb.HybridResidualFilterHz:0.#} Hz" : "") +
+                  (config.Ffb.HybridResidualHz > 0 ? $" below {config.Ffb.HybridResidualHz:0.#} Hz" : "") +
                   " through the constant effect"
                 : "Hybrid needs raw effect mode (Backend Raw, RawForceMode Effect); running Direct";
         bool bridgeDampingAuto = config.Ffb.BridgeDamping is null;
@@ -204,6 +205,7 @@ public sealed class BridgeRunner : IDisposable
                     _nextFfbMs = nowMs + ffbIntervalMs;
                     var motion = Motion(report, nowMs);
                     double torque = _engine.ComputeTorque(motion, nowMs);
+                    long updatesBefore = _wheelEffects?.Updates ?? 0;
                     if (_engine.NativeConditionsActive && _wheelEffects is not null)
                     {
                         var n = _engine.NativeConditions;
@@ -222,6 +224,8 @@ public sealed class BridgeRunner : IDisposable
                         }
                     }
                     _backend.SetForce(torque);
+                    if (_latency is not null)
+                        SampleLatency(motion.Position, updatesBefore);
 
                     // Texture on the rumble motors, alongside the steering
                     // torque (raw Effect mode only; elsewhere the rumble
@@ -253,6 +257,12 @@ public sealed class BridgeRunner : IDisposable
                 SubmitPad(PadReport.Neutral);   // let go of everything while the wheel is away
                 _lastMotionMs = 0;
                 _lastVelocity = 0;
+            }
+
+            if (_latency is not null && nowMs >= _nextLatencyLineMs)
+            {
+                _nextLatencyLineMs = nowMs + 1000;
+                Out.Line("  " + _latency.SummaryLine(ffbIntervalMs));
             }
 
             _frames++;
@@ -288,6 +298,13 @@ public sealed class BridgeRunner : IDisposable
             double shaped = AxisShaping.ShapeBipolar(_smoothedSteering, _config.Steering);
             var range = _axisRange[_steeringAxis];
             _feeder.SetAxis(_steeringAxis, AxisShaping.ToAxisBipolar(shaped, range.Min, range.Max));
+        }
+        if (_latency is not null && report.Sequence != _latencySequence && _backend is RawBackend arrived)
+        {
+            _latencySequence = report.Sequence;
+            double arrival = arrived.LatestArrivalMs;
+            if (arrival > 0)
+                _latency.InputPath.Add(LatencyProbe.NowMs - arrival);
         }
 
         double throttle = AxisShaping.ShapeUnipolar(report.Accelerator / 255.0, _config.Throttle);
@@ -505,6 +522,50 @@ public sealed class BridgeRunner : IDisposable
     }
 
     private long _rejectionsSeen;
+
+    // run --latency
+    private LatencyProbe? _latency;
+    private double _nextLatencyLineMs;
+    private uint _latencySequence;
+    private double _latencyLastPosition = double.NaN, _latencyLastGameTorque;
+
+    /// <summary>
+    /// run --latency: measure the bridge's stages and print a summary line
+    /// once a second (raw backend; on XInput only the loop estimate).
+    /// </summary>
+    public void EnableLatency()
+    {
+        _latency = new LatencyProbe();
+        if (_backend is RawBackend raw)
+            raw.Latency = _latency;
+    }
+
+    private void SampleLatency(double position, long updatesBefore)
+    {
+        // 2. vJoy constant update -> its 08 01 packet. An update that asked
+        // for the magnitude already on the wheel produces no packet, so it
+        // is dropped rather than counted until the next change.
+        double pending = _engine.ConstantPendingMs;
+        if (!double.IsNaN(pending) && _wheelEffects is not null)
+        {
+            if (_wheelEffects.Updates > updatesBefore)
+            {
+                _latency!.OutputPath.Add(_clock.Elapsed.TotalMilliseconds - pending);
+                _engine.ClearConstantPending();
+            }
+            else if (_wheelEffects.LastRequested == _wheelEffects.LastMagnitude)
+            {
+                _engine.ClearConstantPending();
+            }
+        }
+
+        // Loop: steering change against game force change, per FFB tick.
+        double game = _engine.LastGameTorque;
+        if (!double.IsNaN(_latencyLastPosition))
+            _latency!.Loop.Add(position - _latencyLastPosition, game - _latencyLastGameTorque);
+        _latencyLastPosition = position;
+        _latencyLastGameTorque = game;
+    }
     private bool _safetyLogged;
 
     /// <summary>

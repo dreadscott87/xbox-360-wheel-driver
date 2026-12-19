@@ -266,6 +266,13 @@ wheel (−127…127, + = right).
     "automatic: off while the wheel damps"), drive straight hands-off.
     Report the lowest `WheelDamper` that stops the swing. Only then raise
     `OverallGain` for more corner force.
+- **latency** (`run --latency`): one Direct session and one Hybrid Fit
+  session in EVO. Steer slowly left and right for 20 s, then drive. Send
+  the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
+  shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
+  and report whether it still bounces.
+- Spring bench, 2026-12-19 **[hw]**: centre 0 snapped to the centre (OK),
+  and centre +0.5 settled at +0.516 (sign right, scale about 1.03).
 - **spring centre sign and scale, before any more Hybrid.** Track once
   pinned the rim at the left lock. With no game, run each of these, holding
   the rim well to the other side of the target and letting go as it
@@ -278,8 +285,8 @@ wheel (−127…127, + = right).
   it gives a `SpringCentreScale`, set that and repeat. Then try Track
   again. A `SAFETY: spring runaway` line in `run` means the guard switched
   the spring off for that session.
-- **hybrid Track** (the default `HybridStyle`; `WheelDamper` unset means
-  1.0). Hands-off on a straight, throw-and-let-go, and corners, as below.
+- **hybrid Track** (experimental, `"HybridStyle": "Track"`; it ratcheted
+  the rim to the lock on hardware, see the README; skip unless asked). Hands-off on a straight, throw-and-let-go, and corners, as below.
   Report whether straights feel nearly free and corners heavy, and give the
   `ks`/`c`/`tau` readings mid-corner. Watch for "dropping to 25/s" in the
   log (the wheel rejecting 50 blocks a second). If corners feel weak, raise

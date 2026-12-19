@@ -417,6 +417,9 @@ public sealed class RawBackend : IWheelBackend
             // (S = 8, memory full, cannot follow our own create: setup resets
             // the effect memory first. AS replies to 0B use bit 8 as a
             // sequence toggle, not an error.)
+            if (Latency is { } ackProbe && d.Length >= 4 && d[0] == 0 && d[1] == 0 && d[2] == 0
+                && ((d[3] >> 4) == 0x9 || (d[3] >> 4) == 0xA))
+                ackProbe.OnAck(Diagnostics.LatencyProbe.NowMs);
             if (d.Length >= 5 && d[0] == 0 && d[1] == 0 && d[2] == 0 && (d[3] >> 4) == 0x9
                 && ((d[3] & 0x0F) == 0x4 || (d[3] & 0x0F) == 0x5))
                 _effect?.OnRejected();
@@ -439,10 +442,17 @@ public sealed class RawBackend : IWheelBackend
             Steering = (short)(p[6] | (p[7] << 8)),
         };
 
+        double arrivalMs = Latency is not null ? Diagnostics.LatencyProbe.NowMs : 0;
         lock (_stateGate)
         {
             report.Sequence = ++_sequence;
             _latest = report;
+            if (Latency is { } probe)
+            {
+                if (_latestArrivalMs > 0 && arrivalMs - _latestArrivalMs < 200)
+                    probe.InInterval.Add(arrivalMs - _latestArrivalMs);
+                _latestArrivalMs = arrivalMs;
+            }
         }
         Interlocked.Exchange(ref _lastReportTicks, System.Diagnostics.Stopwatch.GetTimestamp());
         _hasReport = true;
@@ -479,6 +489,17 @@ public sealed class RawBackend : IWheelBackend
     /// so this stays valid while it is idle. False before the first report
     /// since opening, and after the receiver says the pad has gone.
     /// </summary>
+    /// <summary>`run --latency`: the probe to feed, or null (nothing is measured).</summary>
+    public Diagnostics.LatencyProbe? Latency { get; set; }
+
+    private double _latestArrivalMs;
+
+    /// <summary>When the latest input report arrived (LatencyProbe.NowMs), with --latency; else 0.</summary>
+    public double LatestArrivalMs
+    {
+        get { lock (_stateGate) return _latestArrivalMs; }
+    }
+
     public bool TryRead(out WheelReport report)
     {
         lock (_stateGate)
@@ -622,7 +643,17 @@ public sealed class RawBackend : IWheelBackend
             // other means a repeat is flipped even with rumble sent in
             // between, which is safe whichever way the wheel compares.
             LastSent = buffer;
+            var probe = Latency;
+            double t0 = probe is not null ? Diagnostics.LatencyProbe.NowMs : 0;
             bool ok = WinUsb.Write(_interface, _outPipe, buffer, out _);
+            if (probe is not null)
+            {
+                probe.WriteBlock.Add(Diagnostics.LatencyProbe.NowMs - t0);
+                // Report types the wheel answers (PROTOCOL.md 4.0.5).
+                int kk = effectChannel ? buffer[4] & 0x7F : 0;
+                if (ok && kk is >= 0x02 and <= 0x05 or >= 0x07 and <= 0x09 or 0x0B or 0x0C)
+                    probe.OnAckablePacketSent(t0);
+            }
             _dump?.Out(buffer, ok);
         }
     }
