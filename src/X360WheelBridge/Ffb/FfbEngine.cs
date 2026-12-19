@@ -497,6 +497,7 @@ public sealed class FfbEngine
             _actuatorsEnabled = true;
             _paused = false;
             _lastTorque = 0;
+            _lastGameOut = 0;
             _lastActiveCount = 0;
             _lastRumbleSmall = _lastRumbleBig = 0;
             _texture.Reset();
@@ -555,6 +556,7 @@ public sealed class FfbEngine
             {
                 _lastActiveCount = 0;
                 _lastTorque = 0;
+                _lastGameOut = 0;
                 _lastRumbleSmall = _lastRumbleBig = 0;
                 _texture.Reset();
                 _dampVelocity = 0;
@@ -677,6 +679,11 @@ public sealed class FfbEngine
             else if (HybridActive)
                 total = _hybrid.Update(total, wheel.Position, active > 0, dt, nowMs);
 
+            // The rise limit is for the game's force only: applied to the
+            // bridge damper it would delay the damping and feed the wobble.
+            total = RiseLimit(_lastGameOut, Math.Clamp(total, -1.0, 1.0), _config.ForceRiseLimitPerSecond, dt);
+            _lastGameOut = total;
+
             // The bridge's own damper, on top of the game's force. Not scaled
             // by the game's gains (it is the wheel's friction, not an
             // effect) and kept out of the rumble texture, which reads only
@@ -686,7 +693,6 @@ public sealed class FfbEngine
 
             total = Math.Clamp(total, -1.0, 1.0);
             total = SlewLimit(_lastTorque, total, _config.MaxSlewPerSecond, dt);
-            total = RiseLimit(_lastTorque, total, _config.ForceRiseLimitPerSecond, dt);
 
             _lastActiveCount = active;
             _lastTorque = total;
@@ -726,7 +732,7 @@ public sealed class FfbEngine
     public bool ConsoleActive { get; set; }
 
     private readonly ConsoleForce _console;
-    private double _lastConsoleLoad, _loadRate;
+    private double _lastConsoleLoad, _loadRate, _lastGameOut;
 
     /// <summary>Console: small-motor rumble for a load changing at <paramref name="rate"/> per second: 0.1 x rate, at most 0.3.</summary>
     internal static double ConsoleLoadRumble(double rate) => Math.Clamp(0.1 * rate, 0, 0.3);

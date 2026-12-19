@@ -248,7 +248,7 @@ public sealed class OutputScheduler
                     break;
                 case 0x04:
                     item.Index = p[5];
-                    item.Kind = p[5] == EffectForceOutput.HybridSpringIndex ? Kind.Spring : Kind.Block;
+                    item.Kind = EffectForceOutput.IsSpringIndex(p[5]) ? Kind.Spring : Kind.Block;
                     item.MergeKey = $"04:{p[5]}";
                     break;
                 case 0x0B:

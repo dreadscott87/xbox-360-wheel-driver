@@ -227,6 +227,8 @@ The settings that matter most:
 | `Ffb.OutputMode` | `Bidirectional` | How torque maps onto the output channels. |
 | `Ffb.IdleSpringGain` | `0` | Synthetic centring when no game effect is playing. |
 | `Ffb.WheelDamper` | not set | Not set: 1.0 in Hybrid (it clearly helped on hardware), else 0.3. Raw mode: a damper effect played by the wheel itself, all session (0–1, 0 = off). No loop delay, so it can calm the hands-off oscillation where a PC-side damper cannot. The wheel's damper is weak, so 0.5–1.0 may be needed. Try it on the bench with `WheelBridge damper 0.5`. |
+| `Ffb.WheelDamperCount` | `1` | 1–3 identical on-wheel dampers (indexes 2, 9, 10). If the wheel sums effects, damping adds up beyond one effect's 7F. Feel it with `WheelBridge damper 1 10000 3`. Unverified. |
+| `Ffb.ConsoleSpringCount` | `1` | Console (Effect source): 1–3 copies of the centring spring (7, 11, 12), updated in the same tick; each copy's rate is divided by the count. The run header's `Slots:` line lists what is in use (at most 16). Unverified. |
 | `Ffb.NativeConditions` | `true` | Raw mode: the game's own spring, damper, inertia and friction effects are played by the wheel instead of being computed on the PC. |
 | `Ffb.WheelFriction` | `0.2` | Raw mode: a friction effect played by the wheel itself, all session, for weight in the rim (0–1, 0 = off). |
 | `Ffb.Mode` | `Direct` | `Direct`: the game's whole force goes through the constant effect. `Hybrid` (raw mode): the game's centring is fitted online and played as a spring on the wheel, with no loop delay; only the rest (cornering load beyond the spring, kerbs, slides) goes through the constant effect. See "Hybrid force feedback" below. |
@@ -259,7 +261,7 @@ The settings that matter most:
 | `Ffb.HybridSpringSlew` | `300` | Hybrid Fit: the most the spring coefficient may change, counts per second (127 = full), so it never steps. 0 = off. |
 | `Ffb.HybridLimitSum` | `true` | Hybrid: keep spring + constant within one effect's full scale, because how the wheel adds effects is not known. |
 | `Ffb.BridgeDamping` | not set | The PC-side damper: torque = −value × steering speed (1.0 = centre to full lock in a second). Not set: 0 while `WheelDamper` runs on the wheel, else 0.15. It acts through the whole input → game → output loop, so a high value (0.5 and up) can itself oscillate. The `run` header's `Damping:` line shows what is in use. Never fed into the rumble texture. |
-| `Ffb.ForceRiseLimitPerSecond` | `3` | Most the constant force's magnitude may grow per second; falls are immediate, and through a sign change it builds again from 0. Full force takes about 330 ms, so a dab off centre meets pressure that builds rather than an instant opposite nudge. 0 = off. |
+| `Ffb.ForceRiseLimitPerSecond` | `3` | Applies to the game's force only, not `BridgeDamping`. Most the constant force's magnitude may grow per second; falls are immediate, and through a sign change it builds again from 0. Full force takes about 330 ms, so a dab off centre meets pressure that builds rather than an instant opposite nudge. 0 = off. |
 | `Ffb.MaxSlewPerSecond` | `8` | Fastest the output may change, in full scale per second: a full −1 → +1 reversal takes 250 ms, a kerb strike (0.8) 100 ms. 0 = off. |
 | `Ffb.RawForceMode` | `Effect` | Raw mode: `Effect` drives the steering motor (real force feedback); `RumblePacket` sends `RawForcePacket` instead. |
 | `Ffb.WheelDeviceGain` | `127` (`0x7F`) | The wheel's own device gain, sent on connect. Clamped to 64–127. |

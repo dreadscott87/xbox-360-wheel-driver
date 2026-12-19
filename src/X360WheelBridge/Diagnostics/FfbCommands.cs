@@ -213,9 +213,11 @@ public static class FfbCommands
     /// autocentre on.
     /// </summary>
     public static int Condition(RawBackend raw, byte type, double coefficient, int ms, CancellationToken token,
-        double? centre = null, FfbConfig? ffb = null)
+        double? centre = null, FfbConfig? ffb = null, int count = 1)
     {
         const byte index = EffectForceOutput.WheelDamperIndex;
+        count = Math.Clamp(count, 1, 1 + EffectForceOutput.WheelDamperCopyIndexes.Length);
+        byte[] indexes = new[] { index }.Concat(EffectForceOutput.WheelDamperCopyIndexes.Take(count - 1)).ToArray();
         if (Math.Abs(coefficient) > 1.0)
             coefficient /= 127.0;
         var block = ConditionBlock.Symmetric(coefficient);
@@ -231,7 +233,9 @@ public static class FfbCommands
         string name = type == WheelProtocol.EffectTypeSpring ? "spring" : type == WheelProtocol.EffectTypeDamper ? "damper"
             : type == WheelProtocol.EffectTypeInertia ? "inertia" : "friction";
 
-        Console.WriteLine($"On-wheel {name}: {block}, for {ms} ms. The autocentre is off meanwhile.");
+        Console.WriteLine($"On-wheel {name}: {block}, for {ms} ms" +
+                          (count > 1 ? $", {count} identical copies at {string.Join(", ", indexes)}" : "") +
+                          ". The autocentre is off meanwhile.");
         Console.WriteLine(type == WheelProtocol.EffectTypeSpring
             ? "Hold the rim well to the other side of the centre, then let go as it starts: it should pull to the centre."
             : "Flick or turn the rim: it should feel heavier the faster it moves, and stop when let go.");
@@ -252,9 +256,12 @@ public static class FfbCommands
         Send(WheelProtocol.DeviceControl(WheelProtocol.ControlReset), 50);
         Send(WheelProtocol.DeviceControl(WheelProtocol.GainFull));
         Send(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOff));
-        Send(WheelProtocol.CreateCondition(index, type));
-        Send(WheelProtocol.Condition(index, block));
-        Send(WheelProtocol.Start(index));
+        foreach (byte i in indexes)
+        {
+            Send(WheelProtocol.CreateCondition(i, type));
+            Send(WheelProtocol.Condition(i, block));
+            Send(WheelProtocol.Start(i));
+        }
         log.PrintPending();
 
         var clock = Stopwatch.StartNew();
@@ -263,8 +270,11 @@ public static class FfbCommands
         {
             if (clock.ElapsedMilliseconds >= nextRestart)
             {
-                raw.SendRawPacket(WheelProtocol.Stop(index));
-                raw.SendRawPacket(WheelProtocol.Start(index));
+                foreach (byte i in indexes)
+                {
+                    raw.SendRawPacket(WheelProtocol.Stop(i));
+                    raw.SendRawPacket(WheelProtocol.Start(i));
+                }
                 nextRestart += 2000;
             }
             if (clock.ElapsedMilliseconds >= nextTrace)
@@ -282,8 +292,11 @@ public static class FfbCommands
             Console.WriteLine(BenchVerdicts.SpringVerdict(startSteering, lastSteering, centre ?? 0, ffb));
 
         Console.WriteLine("Releasing: stop, free, autocentre on.");
-        Send(WheelProtocol.Stop(index), 20);
-        Send(WheelProtocol.Free(index), 20);
+        foreach (byte i in indexes)
+        {
+            Send(WheelProtocol.Stop(i), 20);
+            Send(WheelProtocol.Free(i), 20);
+        }
         Send(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn), 20);
         log.PrintFor(150, CancellationToken.None);
         return 0;

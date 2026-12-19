@@ -227,6 +227,20 @@ public sealed class FfbConfig
     /// </summary>
     public double? WheelDamper { get; set; }
 
+    /// <summary>
+    /// Copies of the on-wheel damper (1-3; indexes 2, 9, 10), all with the
+    /// same block. If the wheel sums effects, the damping adds up past what
+    /// one effect's coefficient 7F gives. Unverified on hardware.
+    /// </summary>
+    public int WheelDamperCount { get; set; } = 1;
+
+    /// <summary>
+    /// Console (source Effect): copies of the centring spring (1-3; indexes
+    /// 7, 11, 12), updated together. Each copy's update rate is divided by
+    /// the count, to stay within the packet budget. Unverified on hardware.
+    /// </summary>
+    public int ConsoleSpringCount { get; set; } = 1;
+
     /// <summary>The on-wheel damper actually used: <see cref="WheelDamper"/>, or its mode default.</summary>
     public double WheelDamperInUse =>
         WheelDamper ?? (Mode == FfbMode.Hybrid ? 1.0 : 0.3);
@@ -769,6 +783,8 @@ public sealed class AppConfig
         Ffb.HybridWindowMs = Math.Clamp(Ffb.HybridWindowMs, 100.0, 3000.0);
         Ffb.HybridFitLagMs = Math.Clamp(Ffb.HybridFitLagMs, 0.0, 200.0);
         Ffb.HybridFadeBelow = Math.Clamp(Ffb.HybridFadeBelow, 0.0, 0.5);
+        Ffb.WheelDamperCount = Math.Clamp(Ffb.WheelDamperCount, 1, 3);
+        Ffb.ConsoleSpringCount = Math.Clamp(Ffb.ConsoleSpringCount, 1, 3);
         Ffb.ConsoleBase = Math.Clamp(Ffb.ConsoleBase, 0.0, 1.0);
         Ffb.ConsoleGain = Math.Clamp(Ffb.ConsoleGain, 0.0, 20.0);
         Ffb.ConsoleSmoothMs = Math.Clamp(Ffb.ConsoleSmoothMs, 0.0, 5000.0);

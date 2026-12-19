@@ -1818,5 +1818,57 @@ Console.WriteLine("Console mode: the game's |force| sets the spring strength");
 }
 
 Console.WriteLine();
+Console.WriteLine("Effect stacking: WheelDamperCount, ConsoleSpringCount");
+{
+    var sent = new List<byte[]>();
+    bool Has(byte[] want) => sent.Any(p => p.AsSpan().SequenceEqual(want));
+    var cfg = new FfbConfig { WheelDamper = 0.5, WheelDamperCount = 3, WheelFriction = 0, Mode = FfbMode.Console, ConsoleSpringCount = 2 };
+    var fx = new EffectForceOutput(p => sent.Add(p), cfg) { SenderSpaces = true };
+    fx.Update(0); fx.Update(0);
+    var dblock = ConditionBlock.Symmetric(0.5);
+    Check("three identical dampers at 2, 9, 10", new byte[] { 2, 9, 10 }.All(i =>
+        Has(WheelProtocol.CreateCondition(i, WheelProtocol.EffectTypeDamper, 0x00)) && Has(WheelProtocol.Condition(i, dblock)) && Has(WheelProtocol.Start(i))), "");
+    sent.Clear();
+    var spring = HybridForce.SpringBlock(64, 0, 1.0);
+    fx.SetHybridSpring(spring);
+    fx.Update(0);
+    Check("spring copies at 7 and 11 created and given the same block in the same tick",
+        Has(WheelProtocol.Condition(7, spring)) && Has(WheelProtocol.Condition(11, spring)) && !sent.Any(p => p[5] == 12 && p[4] == 0x04), "");
+    Check("a spring copy gets spring priority in the scheduler",
+        OutputScheduler.Describe(WheelProtocol.Condition(11, spring)).Kind == OutputScheduler.Kind.Spring
+        && OutputScheduler.Describe(WheelProtocol.Condition(9, dblock)).Kind == OutputScheduler.Kind.Block, "");
+    Check("slots described for the header", EffectForceOutput.DescribeSlots(cfg) == "1 constant, 2 9 10 damper x3, 3-6 game conditions, 7 11 spring x2 (10 of at most 16)",
+        EffectForceOutput.DescribeSlots(cfg));
+    var hybrid = new FfbConfig { Mode = FfbMode.Hybrid, ConsoleSpringCount = 3 };
+    Check("spring copies only in Console mode", EffectForceOutput.SpringCount(hybrid) == 1, "");
+    var app = new AppConfig(); app.Ffb.WheelDamperCount = 9; app.Ffb.ConsoleSpringCount = 0; app.Validate();
+    Check("counts clamped to 1..3", app.Ffb.WheelDamperCount == 3 && app.Ffb.ConsoleSpringCount == 1, "");
+    var most = new FfbConfig { Mode = FfbMode.Console, WheelDamperCount = 3, ConsoleSpringCount = 3, WheelFriction = 0.5 };
+    Check("the largest config stays within the slot limit", EffectForceOutput.SlotsUsed(most) <= EffectForceOutput.MaxEffectSlots, $"{EffectForceOutput.SlotsUsed(most)}");
+
+    // Rate halving: two copies -> one spring publish per 80 ms at most.
+    var cf = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleSpringCount = 2 });
+    ConditionBlock? last = null; double lastMs = double.NegativeInfinity, minGap = double.PositiveInfinity;
+    for (int i = 0; i < 1000; i++)
+    {
+        double ms = i * 5.0;
+        cf.Update(0.5 * Math.Abs(Math.Sin(ms / 300.0)), 0, true, 0.005, ms);
+        if (cf.Spring != last) { minGap = Math.Min(minGap, ms - lastMs); lastMs = ms; last = cf.Spring; }
+    }
+    Check("two spring copies: each publish at least 80 ms apart", minGap >= 80 - 1e-9, $"{minGap:0} ms");
+
+    // Bridge damper outside the rise limit: the damping is the same with and without it.
+    double Damp(double rise)
+    {
+        var eng = new FfbEngine(new FfbConfig { BridgeDamping = 0.2, MaxSlewPerSecond = 0, ForceRiseLimitPerSecond = rise, Mode = FfbMode.Console }) { ConsoleActive = true };
+        double r = 0;
+        for (double t = 0; t <= 60; t += 10) r = eng.ComputeTorque(new WheelMotion { Position = 0.1, Velocity = 2.0 }, t);
+        return r;
+    }
+    double d = Damp(3);
+    Check("Console: BridgeDamping is active and not slowed by the 3/s rise limit", d < -0.05 && Math.Abs(d - Damp(0)) < 1e-12, $"{d:0.000} vs {Damp(0):0.000}");
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

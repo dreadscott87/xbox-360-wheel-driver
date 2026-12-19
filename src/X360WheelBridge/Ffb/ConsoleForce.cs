@@ -21,7 +21,8 @@ namespace X360WheelBridge.Ffb;
 /// 2. Centre 0, or with ConsoleCentreTrackMs a slow trim toward where the rim
 ///    sits (clamped to +-0.25).
 /// 3. Source Effect: an on-wheel spring (index 7), coefficient ks x 7F,
-///    published on a change of 2 counts or more, at most 25 a second.
+///    published on a change of 2 counts or more, at most 25 a second
+///    (divided by Ffb.ConsoleSpringCount when the spring is stacked).
 ///    Source Autocentre: the wheel's own autocentre with device gain
 ///    0x40 | round(ks x 63), at most 10 a second, only on change. The device
 ///    gain scales every force on the wheel, the on-wheel damper and friction
@@ -137,7 +138,9 @@ public sealed class ConsoleForce
 
         sbyte c = WheelProtocol.ToSigned(_ks);
         ConditionBlock? want = c <= 0 ? null : HybridForce.SpringBlock(c, _centre, _config.HybridSpringSaturation, _config);
-        if (want == Spring || nowMs - _lastEffectMs < EffectIntervalMs)
+        // With copies (Ffb.ConsoleSpringCount) each update costs one block per
+        // copy, so the rate is divided by the count.
+        if (want == Spring || nowMs - _lastEffectMs < EffectIntervalMs * Math.Max(_config.ConsoleSpringCount, 1))
             return;
         bool significant = want is null || Spring is null
             || Math.Abs(want.Value.RightCoeff - Spring.Value.RightCoeff) >= EffectMinCounts

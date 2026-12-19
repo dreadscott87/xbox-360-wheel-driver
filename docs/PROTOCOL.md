@@ -690,6 +690,13 @@ through the `ForceMapper` window. +MM turns the rim right **[hw]**.
   index 2 plays **[x360tw]**. x360wheel-ffb runs many game effects at once,
   at indexes up to 250 **[nixxou]**. The bridge has run the constant at 1
   with the damper at 2 on hardware with no rejects **[hw]**.
+- **Stacking** (`Ffb.WheelDamperCount`, `ConsoleSpringCount`, up to 3
+  copies each; the bridge uses at most 16 slots, indexes 1–12): if the
+  wheel sums effects, copies multiply damping or spring force. How many
+  effects the pool holds at once is not known: x360wheel-ffb used indexes
+  up to 250 **[nixxou]**, the device state has "pool full"/"pool empty" bits
+  (4.0.6) and a create answers `98` when memory is full **[x360tw]**. Feel it
+  with `WheelBridge damper 1 10000 1` against `… 3` **[unverified]**.
 - **Not known: how the wheel combines them.** Whether the motor command is
   the plain sum, whether that sum is clipped at one effect's full scale,
   clipped at some higher motor limit, or wraps around like an int8 would

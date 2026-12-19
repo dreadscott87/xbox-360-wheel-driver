@@ -45,6 +45,21 @@ public sealed class EffectForceOutput
     public const byte NativeFrictionIndex = 6;
     public const byte HybridSpringIndex = 7;
     public const byte WheelFrictionIndex = 8;
+    /// <summary>Ffb.WheelDamperCount: copies of the damper after the first (index 2).</summary>
+    public static readonly byte[] WheelDamperCopyIndexes = { 9, 10 };
+    /// <summary>Ffb.ConsoleSpringCount: copies of the Console spring after the first (index 7).</summary>
+    public static readonly byte[] SpringCopyIndexes = { 11, 12 };
+    /// <summary>
+    /// The most effect slots the bridge will use at once. The wheel's pool
+    /// size is not known: x360wheel-ffb has used indexes up to 250, and effect
+    /// memory filled after 55-110 creates (PROTOCOL.md 4.0.5, 4.0.10). 16 is
+    /// a conservative ceiling; the device state's "pool full" bit and a
+    /// create's 98 reply would show it being reached.
+    /// </summary>
+    public const int MaxEffectSlots = 16;
+
+    /// <summary>Spring indexes: the Hybrid/Console spring and its copies (the scheduler gives them spring priority).</summary>
+    public static bool IsSpringIndex(byte index) => index == HybridSpringIndex || Array.IndexOf(SpringCopyIndexes, index) >= 0;
     private const int MinConditionUpdateMs = 18;   // lets 50 Hz Track blocks through tick jitter
 
     private sealed class ConditionSlot
@@ -72,8 +87,43 @@ public sealed class EffectForceOutput
     };
     private readonly ConditionSlot _hybridSpring = new(HybridSpringIndex, WheelProtocol.EffectTypeSpring);
     private readonly ConditionSlot _wheelFriction = new(WheelFrictionIndex, WheelProtocol.EffectTypeFriction);
+    private readonly ConditionSlot[] _damperCopies;
+    private readonly ConditionSlot[] _springCopies;
     private IEnumerable<ConditionSlot> Slots =>
-        _native.Prepend(_wheelDamper).Append(_hybridSpring).Append(_wheelFriction);
+        _native.Prepend(_wheelDamper).Append(_hybridSpring).Append(_wheelFriction).Concat(_damperCopies).Concat(_springCopies);
+
+    /// <summary>
+    /// Effect slots this config uses, for the run header: "1 constant, 2 9 damper x2, ...".
+    /// </summary>
+    public static string DescribeSlots(FfbConfig config)
+    {
+        var parts = new List<string> { "1 constant" };
+        if (config.WheelDamperInUse > 0)
+        {
+            var idx = new[] { WheelDamperIndex }.Concat(WheelDamperCopyIndexes.Take(config.WheelDamperCount - 1));
+            parts.Add($"{string.Join(" ", idx)} damper{(config.WheelDamperCount > 1 ? $" x{config.WheelDamperCount}" : "")}");
+        }
+        if (config.NativeConditions)
+            parts.Add("3-6 game conditions");
+        if (config.Mode is FfbMode.Hybrid or FfbMode.Console)
+        {
+            int n = SpringCount(config);
+            var idx = new[] { HybridSpringIndex }.Concat(SpringCopyIndexes.Take(n - 1));
+            parts.Add($"{string.Join(" ", idx)} spring{(n > 1 ? $" x{n}" : "")}");
+        }
+        if (config.WheelFriction > 0)
+            parts.Add($"{WheelFrictionIndex} friction");
+        return $"{string.Join(", ", parts)} ({SlotsUsed(config)} of at most {MaxEffectSlots})";
+    }
+
+    /// <summary>Copies of the spring: Ffb.ConsoleSpringCount in Console mode, else 1.</summary>
+    public static int SpringCount(FfbConfig config) =>
+        config.Mode == FfbMode.Console && config.ConsoleSpringSource == ConsoleSpringSource.Effect ? config.ConsoleSpringCount : 1;
+
+    /// <summary>Slots the config can have in use at once.</summary>
+    public static int SlotsUsed(FfbConfig config) =>
+        1 + (config.WheelDamperInUse > 0 ? config.WheelDamperCount : 0) + (config.NativeConditions ? 4 : 0)
+        + (config.Mode is FfbMode.Hybrid or FfbMode.Console ? SpringCount(config) : 0) + (config.WheelFriction > 0 ? 1 : 0);
 
     public EffectForceOutput(Action<byte[]> send, FfbConfig config)
     {
@@ -85,12 +135,22 @@ public sealed class EffectForceOutput
         // spring pulls to its centre), so one left running by a crash is
         // harmless. The constant and the hybrid spring (whose centre can be
         // off to one side) stay finite with the refresh.
+        if (SlotsUsed(config) > MaxEffectSlots)
+            throw new InvalidOperationException($"This config needs {SlotsUsed(config)} effect slots; the bridge allows {MaxEffectSlots}.");
+        _damperCopies = WheelDamperCopyIndexes.Take(Math.Max(config.WheelDamperCount, 1) - 1)
+            .Select(i => new ConditionSlot(i, WheelProtocol.EffectTypeDamper)).ToArray();
+        _springCopies = SpringCopyIndexes.Take(SpringCount(config) - 1)
+            .Select(i => new ConditionSlot(i, WheelProtocol.EffectTypeSpring)).ToArray();
         bool infinite = config.InfiniteConditions;
         _wheelDamper.Finite = _wheelFriction.Finite = !infinite;
-        foreach (var slot in _native)
+        foreach (var slot in _native.Concat(_damperCopies))
             slot.Finite = !infinite;
         if (config.WheelDamperInUse > 0)
+        {
             _wheelDamper.Desired = ConditionBlock.Symmetric(config.WheelDamperInUse);
+            foreach (var copy in _damperCopies)
+                copy.Desired = _wheelDamper.Desired;
+        }
         if (config.WheelFriction > 0)
             _wheelFriction.Desired = ConditionBlock.Symmetric(config.WheelFriction);
     }
@@ -117,7 +177,13 @@ public sealed class EffectForceOutput
     /// stop it. Run loop thread, before <see cref="Update"/>. Block changes
     /// are rate-limited by the caller and again here (20 ms).
     /// </summary>
-    public void SetHybridSpring(ConditionBlock? spring) => _hybridSpring.Desired = spring;
+    public void SetHybridSpring(ConditionBlock? spring)
+    {
+        // Console's copies (Ffb.ConsoleSpringCount) follow in the same tick.
+        _hybridSpring.Desired = spring;
+        foreach (var copy in _springCopies)
+            copy.Desired = spring;
+    }
 
     /// <summary>The bridge's own on-wheel friction (Ffb.WheelFriction), or null when off.</summary>
     public ConditionBlock? WheelFrictionBlock => _wheelFriction.Desired;

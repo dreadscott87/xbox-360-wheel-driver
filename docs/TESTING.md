@@ -276,6 +276,10 @@ wheel (−127…127, + = right).
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
   shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
   and report whether it still bounces.
+- **stacking**: `WheelBridge damper 1 10000 1`, then `… 2`, `… 3`: is
+  each heavier? If yes, try `Ffb.WheelDamperCount` 2–3 in Console mode
+  against the hands-off wobble, then `ConsoleSpringCount` 2 for more
+  centring. Report the header's `Slots:` line and any `98` (memory full).
 - **Console mode** (`"Mode": "Console"`): first feel the native autocentre
   range with `WheelBridge autocentre 0`, `0.5`, `1` (does `0` still pull?).
   Then EVO with `ConsoleSpringSource` `Effect`, then `Autocentre`: hands-off

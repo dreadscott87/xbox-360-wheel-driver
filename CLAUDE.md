@@ -90,6 +90,10 @@ magnitudes growing with cornering, flags 0 (PROTOCOL.md 4.4). So
 LP|τ|, centre 0, sign ignored, as a spring effect at 7 or (`ConsoleSpringSource`
 Autocentre) the wheel's autocentre via device gain `40|n`; no constant force
 by default. Unverified on hardware; `autocentre <0-1>` benches it.
+`Ffb.WheelDamperCount` / `ConsoleSpringCount` (1–3) stack identical
+effects (dampers 2, 9, 10; springs 7, 11, 12; at most 16 slots), in case the
+wheel sums them; `damper <c> [ms] [n]` benches it. `BridgeDamping` works in
+every mode and is outside `ForceRiseLimitPerSecond` (it was being slowed).
 Fit's spring fades only out of the car (no effect for 250 ms, or force ~0
 for `HybridIdleMs` 1.5 s); lulls while driving hold the fit, after hardware
 showed the old fade toggling the spring 127→0→127 under braking. The spring

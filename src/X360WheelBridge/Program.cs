@@ -172,13 +172,14 @@ switch (command.ToLowerInvariant())
         if (arguments.Count >= 1 && !Num(arguments[0], out coef))
         {
             Console.Error.WriteLine($"Usage: WheelBridge {command.ToLowerInvariant()} [coefficient 0..1, or -127..127; default 0.3] [ms]" +
-                                    (isSpring ? " [centre -1..1, steering units]" : ""));
+                                    (isSpring ? " [centre -1..1, steering units]" : " [count 1-3: identical dampers stacked]"));
             return 1;
         }
         int ms = arguments.Count > 1 && int.TryParse(arguments[1], out int t) ? t : 10_000;
         double? centre = isSpring && arguments.Count > 2 && Num(arguments[2], out double c) ? Math.Clamp(c, -1, 1) : null;
+        int count = !isSpring && arguments.Count > 2 && int.TryParse(arguments[2], out int n) ? Math.Clamp(n, 1, 3) : 1;
         byte type = isSpring ? WheelProtocol.EffectTypeSpring : WheelProtocol.EffectTypeDamper;
-        return WithRawBackend(raw => FfbCommands.Condition(raw, type, coef, ms, cancellation.Token, centre, config.Ffb));
+        return WithRawBackend(raw => FfbCommands.Condition(raw, type, coef, ms, cancellation.Token, centre, config.Ffb, count));
     }
 
     case "autocentre":
@@ -373,6 +374,8 @@ int RunBridge()
             }
             Console.WriteLine($"Force:   {runner.ModeDescription}");
             Console.WriteLine($"Damping: {runner.DampingDescription}");
+            if (backend is RawBackend { EffectOutput: not null })
+                Console.WriteLine($"Slots:  {EffectForceOutput.DescribeSlots(config.Ffb)}");
             foreach (string problem in runner.ButtonAxisProblems)
                 Console.WriteLine($"        Input.ButtonAxes: {problem}");
             if (backend is RawBackend { EffectOutput: not null })
@@ -494,8 +497,10 @@ void PrintUsage()
                              the same force output 'run' uses.
           ffbdemo            Raw mode: slow sine torque through the full 'run' force
                              path (config window, keepalive) - no vJoy needed.
-          damper [c] [ms]    Raw mode: a damper played by the wheel itself, coefficient
-                             0..1 (or -127..127, default 0.3), default 10 s. For the bench.
+          damper [c] [ms] [n]
+                             Raw mode: a damper played by the wheel itself, coefficient
+                             0..1 (or -127..127, default 0.3), default 10 s; n = 1-3
+                             identical copies, to feel whether stacking adds damping.
           spring [c] [ms] [centre]
                              The same with an on-wheel spring centred at centre
                              (-1..1 steering units, default 0), converted as Hybrid
