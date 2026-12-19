@@ -312,7 +312,8 @@ int RunBridge()
             Console.WriteLine($"vJoy:   device {feeder.DeviceId}, {feeder.ButtonCount} buttons, " +
                               $"force feedback {(feeder.HasFfb ? "enabled" : "DISABLED")}");
             Console.WriteLine($"Pad:    {padStatus}");
-            Console.WriteLine($"Input:  button debounce {(config.Input.ButtonDebounceMs > 0 ? config.Input.ButtonDebounceMs + " ms" : "off")}");
+            Console.WriteLine($"Input:  button debounce {(config.Input.ButtonDebounceMs > 0 ? config.Input.ButtonDebounceMs + " ms" : "off")}; " +
+                              $"steering lead {(config.Input.SteerLeadMs > 0 ? $"{config.Input.SteerLeadMs:0} ms (Input.SteerLeadMs, capped at 0.15)" : "off")}");
             Console.WriteLine($"Axes:   steering {config.SteeringAxis}, throttle {config.ThrottleAxis}, " +
                               $"brake {config.BrakeAxis}" +
                               (config.CombinedPedalsAxis.Equals("none", StringComparison.OrdinalIgnoreCase)

@@ -271,6 +271,7 @@ The settings that matter most:
 | `Pad.ForwardRumble` | `false` | Pass rumble a game sends to the virtual controller on to the wheel's rumble motors. |
 | `Pad.ToggleChord` / `Pad.ToggleHoldMs` | `true` / `1000` | Hold Back+Start this long to switch the virtual controller on or off. |
 | `Input.ButtonDebounceMs` | `20` | Presses pass at once; a release counts only after the contact stays open this long, so chattering contacts give one press, not a burst. 0 = off. |
+| `Input.SteerLeadMs` | `35` | The steering the game sees is predicted this far ahead (position + speed × lead, the lead at most 0.15 of the range, clamped to full lock), so the game's force is for where the rim will be when it arrives. That cancels much of the loop delay behind the oscillation. 0 = off. |
 | `Ffb.RawForcePacket` | rumble packet | The output packet in `RumblePacket` mode. `discover` writes this. |
 
 **Rumble texture.** The wheel also has two rumble motors. In Effect mode the
@@ -519,6 +520,29 @@ with QuickEdit on: console output blocked vJoy's force-feedback callback,
 and the game waited on vJoy. The bridge now switches QuickEdit off for its
 own window and never writes to the console from the force path. If the
 console is stuck, lines are dropped and counted instead.
+
+**Where the loop's time goes: `run --latency`.** Once a second it prints
+the median and 95th percentile of these stages, in ms:
+
+- `in->vjoy`: a wheel report received, to the steering written to vJoy.
+- `ffb->out`: a constant-force update from the game, to its `08 01` packet
+  on the wire.
+- `out->ack`: an effect packet, to the wheel's ACK (the radio round trip).
+- `in-interval`: the time between input reports.
+- `write`: how long a USB write blocks.
+- `loop`: steering change to game force change, from a 10 s
+  cross-correlation. This includes the game but not the radio.
+
+Delays in the bridge's own path, from the code:
+
+| Source | Delay |
+| --- | --- |
+| Run loop polls the latest report at 250 Hz | up to 4 ms (about 2 ms on average) |
+| FFB tick at `Ffb.UpdateHz` 100 | up to 10 ms between the game's update and the force being computed (about 5 ms on average) |
+| At most one `08 01` every 8 ms | up to 8 ms, only when the force changes faster than that |
+| `Ffb.MaxSlewPerSecond` 8 | none for small, slow changes. A ±0.6 swing at 2 Hz needs 7.5/s, right at the limit; at 5 Hz it needs 20+/s, so the force becomes a late triangle wave. Try 0 (off) or 30 |
+| Hybrid Fit residual low-pass (`HybridResidualHz` 4) | 27° (about 38 ms) at 2 Hz, 51° (about 28 ms) at 5 Hz. Try 0 or 10+ |
+| Writes | none: synchronous, with no queue and no wait for ACKs. Rumble packets share the pipe, adding one write time each |
 
 **The wheel swings from lock to lock on a straight.** The game's centring
 force is strong and the wheel has no damping of its own, so each correction

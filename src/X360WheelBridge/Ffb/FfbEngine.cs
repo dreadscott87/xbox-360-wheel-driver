@@ -32,7 +32,7 @@ public enum RumbleMotor
 public readonly record struct HybridStatus(
     double K, double Theta0, double Residual, sbyte SpringCoefficient, double Fade, bool FitAccepted, string? Rejection,
     double KEff, double Offset,
-    bool Track = false, double Ks = 0, double Centre = 0, double Tau = 0);
+    bool Track = false, double Ks = 0, double Centre = 0, double Tau = 0, bool SafetyOff = false);
 
 public readonly record struct FfbStatus(
     int ActiveEffects,
@@ -757,7 +757,8 @@ public sealed class FfbEngine
                 return new HybridStatus(_hybrid.K, _hybrid.Theta0, _hybrid.Residual, _hybrid.SpringCoefficient,
                     _hybrid.Fade, _hybrid.Model.Accepted, _hybrid.Model.Rejection,
                     _hybrid.KEff, _hybrid.Offset,
-                    _config.HybridStyle == HybridStyle.Track, _hybrid.Ks, _hybrid.Centre, _hybrid.Tau);
+                    _config.HybridStyle == HybridStyle.Track, _hybrid.Ks, _hybrid.Centre, _hybrid.Tau,
+                    _hybrid.SafetyTrip is not null);
         }
     }
 

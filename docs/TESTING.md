@@ -266,6 +266,11 @@ wheel (−127…127, + = right).
     "automatic: off while the wheel damps"), drive straight hands-off.
     Report the lowest `WheelDamper` that stops the swing. Only then raise
     `OverallGain` for more corner force.
+- **steering lead** (`Input.SteerLeadMs`, 35 by default; the header's
+  `Input:` line shows it). In EVO, hands-off on a straight and
+  braking-and-letting-go: compare 0, 35 and 50 and report whether the 2 Hz
+  bounce goes. Watch for the steering feeling twitchy or overshooting on
+  quick corrections (then lower it).
 - **latency** (`run --latency`): one Direct session and one Hybrid Fit
   session in EVO. Steer slowly left and right for 20 s, then drive. Send
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it

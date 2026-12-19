@@ -1396,6 +1396,16 @@ Console.WriteLine("Spring centre conversion and the runaway guard");
         normal.Update(-0.8 * th, th, true, 0.01, i * 10);
     }
     Check("ordinary driving (within +-0.6) never trips", normal.SafetyTrip is null, normal.SafetyTrip ?? "");
+    // Fit: holding full lock against the centring force is driving, not a runaway.
+    var fitHold = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit });
+    for (int i = 0; i < 300; i++)
+    {
+        double th = 0.15 * Math.Sin(2 * Math.PI * 0.7 * i * 0.01) + 0.05 * Math.Sin(2 * Math.PI * 1.9 * i * 0.01);
+        fitHold.Update(-0.8 * th, th, true, 0.01, i * 10);
+    }
+    for (int i = 300; i < 500; i++) fitHold.Update(+0.8, -1.0, true, 0.01, i * 10);
+    Check("Fit: rim held at the lock against the game for 2 s does not trip (it did on hardware)",
+        fitHold.SafetyTrip is null && fitHold.Spring is not null, fitHold.SafetyTrip ?? $"{fitHold.Spring}");
     var off = new HybridForce(new FfbConfig { Mode = FfbMode.Hybrid, SpringRunawayMs = 0, HybridStyle = HybridStyle.Track });
     for (int i = 0; i < 100; i++) off.Update(+1.0, -1.0, true, 0.01, i * 10);
     Check("SpringRunawayMs 0: the guard is off", off.SafetyTrip is null, "");
@@ -1437,6 +1447,71 @@ Console.WriteLine("Latency probe");
     string line = probe.SummaryLine(10);
     Check("summary line: out->ack 8.0, one lost", line.Contains("out->ack 8.0/8.0") && line.Contains("lost 1"), line);
     Check("summary line says the write is synchronous with no ACK wait", line.Contains("no ACK wait"), "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Steering lead (Input.SteerLeadMs): prediction against the loop delay");
+{
+    Check("SteerLeadMs defaults to 35", new InputConfig().SteerLeadMs == 35, "");
+    var off = new SteeringPredictor(0);
+    Near("lead 0: position passes through", off.Update(0.3, 0, true), 0.3, 1e-12);
+
+    // A steady ramp of 2 units/s, a report every 4 ms: the lead settles at v x T = 0.07.
+    var p = new SteeringPredictor(35);
+    double outp = 0;
+    for (int i = 0; i <= 100; i++) outp = p.Update(-0.5 + 2.0 * i * 0.004, i * 4, true);
+    Near("ramp 2/s: velocity tracked", p.Velocity, 2.0, 0.05);
+    Near("ramp 2/s: lead = 2 x 0.035", p.Lead, 0.07, 0.003);
+    Near("ramp 2/s: output = position + lead", outp, -0.5 + 2.0 * 0.4 + 0.07, 0.003);
+
+    var flick = new SteeringPredictor(35);
+    for (int i = 0; i <= 20; i++) flick.Update(-0.6 + 20.0 * i * 0.004, i * 4, true);   // 20 units/s
+    Check("a flick: the lead is capped at 0.15", Math.Abs(flick.Lead - 0.15) < 1e-12, $"{flick.Lead:0.000}");
+    var edge = new SteeringPredictor(35);
+    double atEdge = 0;
+    for (int i = 0; i <= 20; i++) atEdge = edge.Update(Math.Min(0.6 + 5.0 * i * 0.004, 0.98), i * 4, true);
+    Check("near the lock the output is clamped to 1", atEdge <= 1.0, $"{atEdge:0.000}");
+
+    var stop = new SteeringPredictor(35);
+    for (int i = 0; i <= 50; i++) stop.Update(2.0 * i * 0.004, i * 4, true);
+    double held = 0;
+    for (int i = 51; i <= 100; i++) held = stop.Update(0.4, i * 4, false);   // no more reports: the rim stopped
+    Near("no reports for 200 ms: the lead dies away", held, 0.4, 0.002);
+
+    // The delayed spring loop. A rim with inertia and damping, the game's
+    // torque -k x (the steering it read 40 ms ago), reports every 4 ms.
+    (double Early, double Late) Simulate(double leadMs)
+    {
+        const double dt = 0.001, gainA = 120, damping = 8, k = 3, delayMs = 40;
+        double theta = 0.1, omega = 0;
+        var pred = new SteeringPredictor(leadMs);
+        var seen = new List<(double T, double Theta)>();
+        double early = 0, late = 0;
+        for (int step = 0; step < 6000; step++)
+        {
+            double tMs = step;
+            if (step % 4 == 0)
+            {
+                double reported = Math.Round(theta * 32767) / 32767;
+                seen.Add((tMs, pred.Update(reported, tMs, true)));
+            }
+            double input = 0;
+            for (int i = seen.Count - 1; i >= 0; i--)
+                if (seen[i].T <= tMs - delayMs) { input = seen[i].Theta; break; }
+            double tau = Math.Clamp(-k * input, -1, 1);
+            omega += (gainA * tau - damping * omega) * dt;
+            theta = Math.Clamp(theta + omega * dt, -1, 1);
+            if (step >= 500 && step < 1500) early = Math.Max(early, Math.Abs(theta));
+            if (step >= 5000) late = Math.Max(late, Math.Abs(theta));
+        }
+        return (early, late);
+    }
+    var noLead = Simulate(0);
+    var withLead = Simulate(35);
+    Check("without lead the delayed loop keeps oscillating (or grows)", noLead.Late >= 0.9 * noLead.Early,
+        $"amplitude {noLead.Early:0.000} at 0.5-1.5 s, {noLead.Late:0.000} at 5-6 s");
+    Check("with 35 ms lead it decays", withLead.Late < 0.3 * withLead.Early,
+        $"amplitude {withLead.Early:0.000} at 0.5-1.5 s, {withLead.Late:0.000} at 5-6 s");
 }
 
 Console.WriteLine();

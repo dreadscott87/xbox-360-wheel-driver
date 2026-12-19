@@ -82,7 +82,9 @@ load stiffening). The bench measured the centre
 byte's sign as assumed and its scale as ~1.03 (PROTOCOL.md 4.0.10); it is
 configurable (`SpringCentreSign`/`Scale`, one conversion,
 `HybridForce.CentreToByte`), `spring <c> <ms> <centre>` measures it, and
-`SpringRunawayMs` falls back to Direct on a runaway. Unset `WheelDamper` is 1.0 in Hybrid. `run --latency` prints where the
+`SpringRunawayMs` falls back to Direct on a runaway. Unset `WheelDamper` is 1.0 in Hybrid. `Input.SteerLeadMs` (35) feeds vJoy
+a predicted steering (`Wheel/SteeringPredictor.cs`) to cancel loop delay.
+`run --latency` prints where the
 loop's time goes (`Diagnostics/LatencyProbe.cs`); `Ffb.WheelFriction`
 (index 8) adds weight. Both are unverified on hardware; `Direct` stays the
 default. Periodic effects are still collapsed into the one torque on the host.

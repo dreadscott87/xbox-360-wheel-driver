@@ -81,6 +81,7 @@ public sealed class BridgeRunner : IDisposable
         }
 
         _buttons = new ButtonDebouncer(config.Input.ButtonDebounceMs);
+        _lead = new SteeringPredictor(config.Input.SteerLeadMs);
         _rumbleTexture = config.Ffb.RumbleMode != RumbleMode.Off;
         _engine = new FfbEngine(config.Ffb, config.Verbose ? Log : null);
 
@@ -248,6 +249,7 @@ public sealed class BridgeRunner : IDisposable
                 // left the wheel with no force after any wheel drop-out until the
                 // game restarted. The wheel-side motor setup redoes itself.
                 _buttons.Reset();
+                _lead.Reset();
                 // A handbrake must not stay pulled while the wheel is away.
                 foreach (var (map, ramp) in _buttonAxes)
                 {
@@ -290,7 +292,11 @@ public sealed class BridgeRunner : IDisposable
 
     private void FeedControls(in WheelReport report, double nowMs)
     {
-        double steering = report.SteeringNormalized;
+        // Input.SteerLeadMs: the game gets the steering predicted ahead, so
+        // its force is for where the rim will be when the force arrives.
+        bool newReport = report.Sequence != _leadSequence;
+        _leadSequence = report.Sequence;
+        double steering = _lead.Update(report.SteeringNormalized, nowMs, newReport);
         _smoothedSteering = AxisShaping.Smooth(_smoothedSteering, steering, _config.Steering.Smoothing);
 
         if (_steeringAxis != 0)
@@ -522,6 +528,8 @@ public sealed class BridgeRunner : IDisposable
     }
 
     private long _rejectionsSeen;
+    private readonly SteeringPredictor _lead;
+    private uint _leadSequence;
 
     // run --latency
     private LatencyProbe? _latency;
@@ -585,7 +593,9 @@ public sealed class BridgeRunner : IDisposable
     }
 
     /// <summary>k, centre, offset, effective coefficient, residual constant force and the spring byte sent: "k 3.9 c0 +0.02 d 0.10 keff 1.12 res +0.10 spr 127".</summary>
-    internal static string HybridStatusText(in HybridStatus h) => h.Track
+    internal static string HybridStatusText(in HybridStatus h) => h.SafetyOff
+        ? "SPRING OFF (safety trip, Direct) | "
+        : h.Track
         ? $"ks {h.Ks,4:0.00} c {h.Centre,5:+0.00;-0.00} tau {h.Tau,5:+0.00;-0.00} spr {h.SpringCoefficient,3} | "
         :
         $"k {h.K,4:0.0}{(h.FitAccepted ? " " : "*")}c0 {h.Theta0,5:+0.00;-0.00} d {h.Offset,4:0.00} keff {h.KEff,4:0.00} " +

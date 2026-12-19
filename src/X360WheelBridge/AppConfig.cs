@@ -476,6 +476,14 @@ public sealed class PadConfig
 public sealed class InputConfig
 {
     /// <summary>
+    /// Steering lead for the game, ms: vJoy gets the steering predicted
+    /// this far ahead (θ + v·T, the lead capped at 0.15 of the range), so the
+    /// game's force is for where the rim will be when it arrives. Counters
+    /// the loop delay behind the oscillation. 0 = off.
+    /// </summary>
+    public double SteerLeadMs { get; set; } = 35;
+
+    /// <summary>
     /// A press is passed through at once; a release only once the contact
     /// has stayed open this long, so a chattering contact gives one press,
     /// not a burst. Releases are reported this much later. 0 disables it.
@@ -674,6 +682,7 @@ public sealed class AppConfig
         Ffb.RumbleFloorPercent = Math.Clamp(Ffb.RumbleFloorPercent, 0.0, 100.0);
         Input ??= new InputConfig();
         Input.ButtonDebounceMs = Math.Clamp(Input.ButtonDebounceMs, 0, 250);
+        Input.SteerLeadMs = Math.Clamp(Input.SteerLeadMs, 0.0, 100.0);
         Input.ButtonAxisRampMs = Math.Clamp(Input.ButtonAxisRampMs, 0, 2000);
         Input.ButtonAxes ??= new();
         Pad ??= new PadConfig();

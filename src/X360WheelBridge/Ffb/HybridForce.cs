@@ -168,8 +168,8 @@ public sealed class HybridForce
 
     /// <summary>
     /// Trips when, near a lock (|theta| > 0.9), the spring by our model
-    /// pushes outward, or the rim sits at the lock for Ffb.SpringRunawayMs
-    /// while the game asks the other way. Hardware once drove the rim to
+    /// pushes outward, or (Track only) the rim sits at the lock for
+    /// Ffb.SpringRunawayMs while the game asks the other way. Hardware once drove the rim to
     /// full left lock and held it there, under a spring that should have
     /// pushed right: the wheel's spring or its centre byte did not do what
     /// the model says (PROTOCOL.md 4.0.10).
@@ -192,7 +192,11 @@ public sealed class HybridForce
             SafetyTrip = $"at steering {theta:+0.00;-0.00} the spring ({Spring}) pushes outward ({spring:+0.00;-0.00})";
             return true;
         }
-        if (tau * theta < 0 && Math.Abs(tau) > _config.HybridFadeBelow)
+        // Rim held at the lock against the game: only a runaway in Track,
+        // whose centre follows the rim. In Fit the centre stays put, so this
+        // is just the driver holding full lock against the centring force
+        // (it tripped Fit for a whole EVO session on hardware).
+        if (_config.HybridStyle == HybridStyle.Track && tau * theta < 0 && Math.Abs(tau) > _config.HybridFadeBelow)
         {
             if (double.IsNaN(_lockSinceMs))
                 _lockSinceMs = nowMs;
