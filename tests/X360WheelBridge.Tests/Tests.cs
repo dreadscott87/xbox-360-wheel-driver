@@ -1695,7 +1695,7 @@ Console.WriteLine("Steering curve (Input.SteerCurve, vJoy only)");
     Near("curve 2, mix 1: 0.5 -> 0.25", SteeringCurve.Apply(0.5, 2, 1), 0.25, 1e-12);
     Near("curve 2, mix 0.5: 0.5 -> 0.375", SteeringCurve.Apply(0.5, 2, 0.5), 0.375, 1e-12);
     Near("centre gain: curve 2, mix 0.5 = 0.5", SteeringCurve.CentreGain(2, 0.5), 0.5, 1e-12);
-    Check("defaults: curve 2, mix 0.6 (release)", new InputConfig().SteerCurve == 2.0 && new InputConfig().SteerCurveMix == 0.6, "");
+    Check("defaults: curve 2, mix 0.5 (release)", new InputConfig().SteerCurve == 2.0 && new InputConfig().SteerCurveMix == 0.5, "");
 }
 
 Console.WriteLine();
@@ -1736,10 +1736,10 @@ Console.WriteLine();
 Console.WriteLine("Console mode: the game's |force| sets the spring strength");
 {
     var d = new FfbConfig();
-    Check("release defaults: Console, base 0, gain 2.5, 300 ms, Effect x3, direct 0.3, auto-gain, autocentre kept",
-        d.Mode == FfbMode.Console && d.ConsoleBase == 0 && d.ConsoleGain == 2.5 && d.ConsoleSmoothMs == 300
+    Check("release defaults: Console, base 0.05, gain 2.5, 300 ms, Effect x3, direct 0.3, auto-gain, autocentre off",
+        d.Mode == FfbMode.Console && d.ConsoleBase == 0.05 && d.ConsoleGain == 2.5 && d.ConsoleSmoothMs == 300
         && d.ConsoleSpringSource == ConsoleSpringSource.Effect && d.ConsoleSpringCount == 3 && d.ConsoleDirectGain == 0.3
-        && d.ConsoleAutoGain && d.KeepWheelAutocentreInUse && d.WheelDamperCount == 2 && d.WheelDamperInUse == 1.0 && d.WheelFriction == 0.15 && !d.ConsoleRumbleFromLoad
+        && d.ConsoleAutoGain && !d.KeepWheelAutocentreInUse && d.WheelDamperCount == 2 && d.WheelDamperInUse == 1.0 && d.WheelFriction == 0.15 && !d.ConsoleRumbleFromLoad
         && d.RumbleGain == 2.5 && d.RumbleTextureThreshold == 0.015 && d.RumbleFloorPercent == 40
         && d.MaxPacketsPerSecond == 125 && d.MaxInFlight == 0 && d.UpdateHz == 200 && d.ShiftKick && d.Impact, "");
     Check("autocentre not kept in Direct unless set", !new FfbConfig { Mode = FfbMode.Direct }.KeepWheelAutocentreInUse
@@ -1883,8 +1883,8 @@ Console.WriteLine("Shift kick and impact bursts");
 {
     const ushort LB = 0x0100, RB = 0x0200, A = 0x1000;
     var kc = new FfbConfig();
-    Check("defaults: upshift 0.6 for 60 ms + small 255 for 80 ms; clunk 0.5/40, gap 40, 0.3/40 + big 255 for 140 ms; impact 0.25 -> 255 for 80 ms",
-        kc.ShiftKick && kc.UpshiftKickForce == 0.6 && kc.UpshiftKickMs == 60 && kc.UpshiftKickRumble == 255 && kc.UpshiftKickRumbleMs == 80
+    Check("defaults: upshift 0.6 for 60 ms + small 255 for 100 ms; clunk 0.5/40, gap 40, 0.3/40 + big 255 for 140 ms; impact 0.25 -> 255 for 80 ms",
+        kc.ShiftKick && kc.UpshiftKickForce == 0.6 && kc.UpshiftKickMs == 60 && kc.UpshiftKickRumble == 255 && kc.UpshiftKickRumbleMs == 100
         && kc.DownshiftClunkForce == 0.5 && kc.DownshiftClunkMs == 40 && kc.DownshiftClunkGapMs == 40 && kc.DownshiftClunkSecondForce == 0.3
         && kc.DownshiftClunkRumble == 255 && kc.DownshiftClunkRumbleMs == 140
         && kc.Impact && kc.ImpactThreshold == 0.25 && kc.ImpactRumble == 255 && kc.ImpactMs == 80, "");
@@ -1892,7 +1892,7 @@ Console.WriteLine("Shift kick and impact bursts");
     k.OnButtons(0, 0, 0);
     Check("a non-gear button: no kick", k.OnButtons(A, 10, 0) is null && k.Rumble(11) == (0, 0) && k.Force(11) == 0, "");
     Check("RB press: an upshift", k.OnButtons(A | RB, 20, 0.3) == true, "");
-    Check("upshift: small motor 255 for 80 ms, big off", k.Rumble(20) == (255, 0) && k.Rumble(99) == (255, 0) && k.Rumble(100) == (0, 0), $"{k.Rumble(20)}");
+    Check("upshift: small motor 255 for 100 ms, big off", k.Rumble(20) == (255, 0) && k.Rumble(119) == (255, 0) && k.Rumble(120) == (0, 0), $"{k.Rumble(20)}");
     Check("upshift: a 0.6 pulse for 60 ms against the rim's side (rim right -> left)", k.Force(25) == -0.6 && k.Force(79) == -0.6 && k.Force(80) == 0, $"{k.Force(25)}");
     Check("held paddle: one kick only", k.OnButtons(A | RB, 30, 0.3) is null && k.Shifts == 1, $"{k.Shifts}");
     k.OnButtons(A, 200, 0);
@@ -2119,9 +2119,9 @@ Console.WriteLine("Console nudges: direct deadband, gain slew, centre lead; cent
         ConsoleForce.StatusText(0.5, ConsoleSpringSource.DeviceGain, null, 7));
 
     // 3. Centre lead.
-    Near("centre lead default 0.35", new FfbConfig().ConsoleSpringCentreLead, 0.35, 1e-12);
+    Near("centre lead default 0.7", new FfbConfig().ConsoleSpringCentreLead, 0.7, 1e-12);
     var fd = new FfbConfig();
-    Check("lead fade defaults 0.008-0.035, curve 1.5", fd.ConsoleLeadFadeFrom == 0.008 && fd.ConsoleLeadFadeTo == 0.035 && fd.ConsoleLeadCurve == 1.5, "");
+    Check("lead fade defaults 0.008-0.035, curve 1.2", fd.ConsoleLeadFadeFrom == 0.008 && fd.ConsoleLeadFadeTo == 0.035 && fd.ConsoleLeadCurve == 1.2, "");
     Near("lead fade: 0 inside FadeFrom", ConsoleForce.LeadFade(0.006, 0.008, 0.035), 0, 1e-12);
     Near("lead fade: 1 past FadeTo", ConsoleForce.LeadFade(-0.04, 0.008, 0.035), 1, 1e-12);
     Near("lead fade: smoothstep, half at the midpoint", ConsoleForce.LeadFade(0.0215, 0.008, 0.035), 0.5, 1e-9);
@@ -2192,11 +2192,11 @@ Console.WriteLine("Console nudges: direct deadband, gain slew, centre lead; cent
     var dgk = new ConsoleForce(dgKeep);
     for (int i = 0; i < 100; i++) dgk.Update(0, 0, false, 0.01, i * 10);
     Check("DeviceGain with the autocentre kept on: gain never below full (menu)", dgk.AutocentreGain == 0x7F, $"{dgk.AutocentreGain:X2}");
-    Check("Effect stays the release default; autocentre on with it", new FfbConfig().ConsoleSpringSource == ConsoleSpringSource.Effect && new FfbConfig().KeepWheelAutocentreInUse, "");
+    Check("Effect stays the release default; autocentre off with it (v1.0)", new FfbConfig().ConsoleSpringSource == ConsoleSpringSource.Effect && !new FfbConfig().KeepWheelAutocentreInUse, "");
 
     // 4th spring copy only with the autocentre off.
-    var four = new AppConfig(); four.Ffb.Mode = FfbMode.Console; four.Ffb.ConsoleSpringCount = 4; four.Validate();
-    Check("ConsoleSpringCount 4 clamps to 3 with the autocentre on (Console default)", four.Ffb.ConsoleSpringCount == 3, $"{four.Ffb.ConsoleSpringCount}");
+    var four = new AppConfig(); four.Ffb.Mode = FfbMode.Console; four.Ffb.KeepWheelAutocentre = true; four.Ffb.ConsoleSpringCount = 4; four.Validate();
+    Check("ConsoleSpringCount 4 clamps to 3 with the autocentre kept on", four.Ffb.ConsoleSpringCount == 3, $"{four.Ffb.ConsoleSpringCount}");
     var fourOff = new AppConfig(); fourOff.Ffb.Mode = FfbMode.Console; fourOff.Ffb.KeepWheelAutocentre = false; fourOff.Ffb.ConsoleSpringCount = 4; fourOff.Validate();
     Check("... and is allowed with KeepWheelAutocentre false", fourOff.Ffb.ConsoleSpringCount == 4, $"{fourOff.Ffb.ConsoleSpringCount}");
     Check("4 springs: indexes 7, 11, 12, 13 within the slot cap", EffectForceOutput.SpringCount(fourOff.Ffb) == 4
@@ -2230,9 +2230,9 @@ Console.WriteLine("Presets: baseline = code defaults, more-fight, light, merge")
     var dflt = Presets.Load(Presets.Merge(null, P("baseline")));
     var fight = Presets.Load(Presets.Merge(null, P("more-fight")));
     var light = Presets.Load(Presets.Merge(null, P("light")));
-    Check("more-fight: lead 0.5, curve mix 0.4", fight.Ffb.ConsoleSpringCentreLead == 0.5 && fight.Input.SteerCurveMix == 0.4 && fight.Ffb.WheelFriction == 0.15, "");
-    Check("light: 2 springs, lead 0.2, friction 0.1", light.Ffb.ConsoleSpringCount == 2 && light.Ffb.ConsoleSpringCentreLead == 0.2 && light.Ffb.WheelFriction == 0.1
-        && light.Input.SteerCurveMix == 0.6, "");
+    Check("more-fight: lead 0.9, curve 1.0, curve mix 0.4", fight.Ffb.ConsoleSpringCentreLead == 0.9 && fight.Ffb.ConsoleLeadCurve == 1.0 && fight.Input.SteerCurveMix == 0.4 && fight.Ffb.WheelFriction == 0.15, "");
+    Check("light: 2 springs, lead 0.4, friction 0.1", light.Ffb.ConsoleSpringCount == 2 && light.Ffb.ConsoleSpringCentreLead == 0.4 && light.Ffb.WheelFriction == 0.1
+        && light.Input.SteerCurveMix == 0.5, "");
     Check("presets keep Console mode, Effect source", new[] { dflt, fight, light }.All(c => c.Ffb.Mode == FfbMode.Console && c.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect), "");
 
     string user = "{ \"Backend\": \"Raw\", \"ffb\": { \"invertforce\": true, \"WheelFriction\": 0.9 }, \"Input\": { \"SteerCurveMix\": 0.1 } }";

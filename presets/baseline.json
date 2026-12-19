@@ -1,17 +1,20 @@
-// WheelBridge X360 preset: baseline. The tested release feel (Assetto Corsa EVO,
-// Console mode, d436fb8). Same as the built-in defaults. Apply: WheelBridge preset baseline
+// WheelBridge X360 preset: baseline. The v1.0.0 release feel (Assetto Corsa EVO,
+// Console mode). Same as the built-in defaults. Apply: WheelBridge preset baseline
 {
   "Ffb": {
     "Mode": "Console",
     "ConsoleSpringSource": "Effect",
     "ConsoleAutoGain": true,
-    "ConsoleBase": 0,
+    "ConsoleBase": 0.05,
     "ConsoleSmoothMs": 300,
     "ConsoleSpringCount": 3,
-    "KeepWheelAutocentre": true,
+    "KeepWheelAutocentre": false,
     "ConsoleDirectGain": 0.3,
     "ConsoleDirectDeadband": 0.08,
-    "ConsoleSpringCentreLead": 0.35,
+    "ConsoleSpringCentreLead": 0.7,
+    "ConsoleLeadCurve": 1.2,
+    "ConsoleLeadFadeFrom": 0.008,
+    "ConsoleLeadFadeTo": 0.035,
     "WheelDamper": 1.0,
     "WheelDamperCount": 2,
     "WheelFriction": 0.15,
@@ -21,14 +24,27 @@
     "RumbleTextureThreshold": 0.015,
     "RumbleFloorPercent": 40,
     "ConsoleRumbleFromLoad": false,
+    "ShiftKick": true,
+    "UpshiftKickForce": 0.6,
+    "UpshiftKickMs": 60,
+    "UpshiftKickRumble": 255,
+    "UpshiftKickRumbleMs": 100,
     "UpdateHz": 200,
     "MaxPacketsPerSecond": 125,
     "MaxInFlight": 0
   },
   "Input": {
     "SteerCurve": 2.0,
-    "SteerCurveMix": 0.6,
+    "SteerCurveMix": 0.5,
     "SteerLeadMs": 50
+  },
+  "Telemetry": {
+    "Enabled": true,
+    "GearShifts": true,
+    "SpeedWeight": true,
+    "SpeedLightKmh": 10,
+    "SpeedFullKmh": 80,
+    "LowSpeedWeight": 0.35
   },
   "Pad": {
     "Mode": "MenuOnly"

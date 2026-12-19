@@ -375,7 +375,7 @@ public sealed class FfbConfig
     public double HybridFadeBelow { get; set; } = 0.03;
 
     /// <summary>Console: spring strength with no game force (0..1).</summary>
-    public double ConsoleBase { get; set; } = 0;
+    public double ConsoleBase { get; set; } = 0.05;
 
     /// <summary>Console: spring strength added per unit of the game's smoothed |force|.</summary>
     public double ConsoleGain { get; set; } = 2.5;
@@ -414,7 +414,7 @@ public sealed class FfbConfig
     /// game's |force| (0 below 0.05, full from 0.15: none on straights or in
     /// menus). From the rim position only, not the game's sign. 0 = off.
     /// </summary>
-    public double ConsoleSpringCentreLead { get; set; } = 0.35;
+    public double ConsoleSpringCentreLead { get; set; } = 0.7;
 
     /// <summary>Console lead: rim position (steering units) where it starts to fade in; below it, none.</summary>
     public double ConsoleLeadFadeFrom { get; set; } = 0.008;
@@ -423,7 +423,7 @@ public sealed class FfbConfig
     public double ConsoleLeadFadeTo { get; set; } = 0.035;
 
     /// <summary>Console lead: how progressive. lead x (|force| / p95)^curve; 1 = linear, higher keeps light corners light.</summary>
-    public double ConsoleLeadCurve { get; set; } = 1.5;
+    public double ConsoleLeadCurve { get; set; } = 1.2;
 
     /// <summary>Console, source DeviceGain: the lowest device gain used (0-1), so the dampers and friction never fade far.</summary>
     public double ConsoleGainFloor { get; set; } = 0.35;
@@ -519,15 +519,16 @@ public sealed class FfbConfig
 
     /// <summary>
     /// Raw + Effect: leave the wheel's built-in centring spring on while the
-    /// bridge drives force feedback. Not set: on in Console mode (it adds to
-    /// the centring and tested best there), off in Direct and Hybrid, where
-    /// the game supplies its own spring and the two fight. It is always
-    /// switched back on when the bridge stops.
+    /// bridge drives force feedback. Not set: off (v1.0 baseline: in Console
+    /// mode the on-wheel springs carry the centring, with a 4th copy allowed;
+    /// in Direct and Hybrid the game supplies its own spring and the two
+    /// fight). Console source Autocentre forces it on. It is always switched
+    /// back on when the bridge stops.
     /// </summary>
     public bool? KeepWheelAutocentre { get; set; }
 
-    /// <summary>Not set: on in Console mode (tested best on hardware) except with source DeviceGain, off otherwise.</summary>
-    public bool KeepWheelAutocentreInUse => KeepWheelAutocentre ?? (Mode == FfbMode.Console && ConsoleSpringSource != ConsoleSpringSource.DeviceGain);
+    /// <summary>Not set: off (the v1.0 baseline). Console source Autocentre sets it on in Validate.</summary>
+    public bool KeepWheelAutocentreInUse => KeepWheelAutocentre ?? false;
 
     /// <summary>
     /// The DeviceGain floor in use: ConsoleGainFloor, or 1.0 (gain never
@@ -592,7 +593,7 @@ public sealed class FfbConfig
     public int UpshiftKickRumble { get; set; } = 255;
 
     /// <summary>Upshift kick: rumble length, ms.</summary>
-    public int UpshiftKickRumbleMs { get; set; } = 80;
+    public int UpshiftKickRumbleMs { get; set; } = 100;
 
     /// <summary>Downshift clunk: the first force tap (0-1).</summary>
     public double DownshiftClunkForce { get; set; } = 0.5;
@@ -759,7 +760,7 @@ public sealed class InputConfig
     public double SteerCurve { get; set; } = 2.0;
 
     /// <summary>Blend of the curve with linear, 0–1 (1 = the full curve).</summary>
-    public double SteerCurveMix { get; set; } = 0.6;
+    public double SteerCurveMix { get; set; } = 0.5;
 
     /// <summary>
     /// A press is passed through at once; a release only once the contact

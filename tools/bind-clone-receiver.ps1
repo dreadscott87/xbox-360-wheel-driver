@@ -394,7 +394,7 @@ public static class XusbBinder {
             // The class driver list only holds drivers of the device's class,
             // so with a different class this is normally empty (an unknown
             // device with no class may still list them, which is how the
-            // first xusb bind on cortana went).
+            // first xusb bind on the test PC went).
             r.Candidates = Build(set, dev, inf);
             r.Chosen = Pick(r.Candidates, inf, mode);
 

@@ -28,6 +28,12 @@ string? Option(string name)
     return value;
 }
 
+if (command is "version" || args.Any(a => a.Equals("--version", StringComparison.OrdinalIgnoreCase)))
+{
+    Console.WriteLine($"WheelBridge X360 {AppVersion.Text}");
+    return 0;
+}
+
 if (command is "help" or "--help" or "-h" or "/?")
 {
     PrintUsage();
@@ -380,6 +386,7 @@ int RunBridge()
         using (runner)
         {
             Console.WriteLine();
+            Console.WriteLine($"WheelBridge X360 {AppVersion.Text}");
             Console.WriteLine($"Config: {configPath}{(File.Exists(configPath) ? "" : "  (not present, using defaults - 'init' writes one)")}");
             Console.WriteLine($"Wheel:  {backend.Name} - {backend.Description}");
             if (dumpInOption is not null)
@@ -516,8 +523,9 @@ int WriteDefaultConfig(string path)
 
 void PrintUsage()
 {
+    Console.Write($"WheelBridge X360 {AppVersion.Text} ");
     Console.WriteLine("""
-        WheelBridge X360 - for the Xbox 360 Wireless Racing Wheel, on Windows
+        - for the Xbox 360 Wireless Racing Wheel, on Windows
 
         Usage: WheelBridge <command> [options]
 
@@ -559,6 +567,7 @@ void PrintUsage()
                              does. Ends with a verdict: OK, mirrored, or the scale.
 
         Options:
+          --version          Print the version and exit (also: version).
           --config <path>    Config file to use.
           --backend <kind>   XInput, Raw or Auto - overrides the config file.
           --verbose          Log every force feedback packet the game sends;

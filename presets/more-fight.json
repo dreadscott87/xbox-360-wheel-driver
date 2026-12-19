@@ -1,17 +1,20 @@
-// WheelBridge X360 preset: more-fight. Baseline with a stronger push back toward
-// centre on turn-in and a firmer, less vague centre.
+// WheelBridge X360 preset: more-fight. Baseline with a stronger, more linear push
+// back in corners and a firmer, less vague centre.
 {
   "Ffb": {
     "Mode": "Console",
     "ConsoleSpringSource": "Effect",
     "ConsoleAutoGain": true,
-    "ConsoleBase": 0,
+    "ConsoleBase": 0.05,
     "ConsoleSmoothMs": 300,
     "ConsoleSpringCount": 3,
-    "KeepWheelAutocentre": true,
+    "KeepWheelAutocentre": false,
     "ConsoleDirectGain": 0.3,
     "ConsoleDirectDeadband": 0.08,
-    "ConsoleSpringCentreLead": 0.5,
+    "ConsoleSpringCentreLead": 0.9,
+    "ConsoleLeadCurve": 1.0,
+    "ConsoleLeadFadeFrom": 0.008,
+    "ConsoleLeadFadeTo": 0.035,
     "WheelDamper": 1.0,
     "WheelDamperCount": 2,
     "WheelFriction": 0.15,
@@ -21,6 +24,11 @@
     "RumbleTextureThreshold": 0.015,
     "RumbleFloorPercent": 40,
     "ConsoleRumbleFromLoad": false,
+    "ShiftKick": true,
+    "UpshiftKickForce": 0.6,
+    "UpshiftKickMs": 60,
+    "UpshiftKickRumble": 255,
+    "UpshiftKickRumbleMs": 100,
     "UpdateHz": 200,
     "MaxPacketsPerSecond": 125,
     "MaxInFlight": 0
@@ -29,6 +37,14 @@
     "SteerCurve": 2.0,
     "SteerCurveMix": 0.4,
     "SteerLeadMs": 50
+  },
+  "Telemetry": {
+    "Enabled": true,
+    "GearShifts": true,
+    "SpeedWeight": true,
+    "SpeedLightKmh": 10,
+    "SpeedFullKmh": 80,
+    "LowSpeedWeight": 0.35
   },
   "Pad": {
     "Mode": "MenuOnly"

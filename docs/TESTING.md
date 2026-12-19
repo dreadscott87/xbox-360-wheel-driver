@@ -302,7 +302,7 @@ wheel (−127…127, + = right).
   `"ConsoleDirectDeadband"` 0.08 (default), 0.12, and
   `"ConsoleDirectChangeOnly": true`; and `"KeepWheelAutocentre": false` with
   `"ConsoleSpringCount": 4` (no second centre).
-- **fight back**: `ConsoleSpringCentreLead` 0.35 (default), then 0.6 and 0:
+- **fight back**: `ConsoleSpringCentreLead` 0.7 (default), then 0.9 and 0.4:
   does the wheel push back on turn-in? Any chatter at centre or on straights?
 - **shift kick and kerbs**: shift up and down with the paddles: a short
   jolt each time? Too much: `ShiftKickForce` 0.1 or 0 (rumble only), or

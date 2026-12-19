@@ -15,6 +15,10 @@
     <SelfContained>false</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <InformationalVersion>1.0.0</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>WheelBridge X360</Product>
     <Description>WheelBridge X360 - a DirectInput force feedback bridge for the Xbox 360 Wireless Racing Wheel</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>

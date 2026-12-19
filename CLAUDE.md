@@ -13,7 +13,7 @@ feedback via vJoy, and maps the game's force back onto the wheel.
 
 ## State
 
-Works end to end on the hardware (Windows PC "cortana", receiver on WinUSB,
+Works end to end on the hardware (a Windows test PC, receiver on WinUSB,
 vJoy 2.2): `run` with Assetto Corsa EVO drives the steering motor from the
 game's constant force and damper. vJoy 2.2 quirks are handled in `FfbEngine`
 (the FFB_EFF_REPORT layout, 16-bit direction, `S16()` sign extension). Effects
@@ -102,12 +102,13 @@ lowers the gain with it on (`ConsoleGainFloorInUse`); its gain is slewed
 Against the nudges near centre: `ConsoleDirectDeadband` (0.08, soft knee;
 `ConsoleDirectChangeOnly` uses the 50 ms change), `Ffb.SpringCentreTrim`
 measured by `centrecheck`, and a 4th spring (index 13) only with the
-autocentre off. `ConsoleSpringCentreLead` (0.35) is the corner fight: −sign(θ) × lead ×
-(|τ|/p95)^`ConsoleLeadCurve` (1.5), from the rim alone, faded in over
+autocentre off. `ConsoleSpringCentreLead` (0.7) is the corner fight: −sign(θ) × lead ×
+(|τ|/p95)^`ConsoleLeadCurve` (1.2), from the rim alone, faded in over
 `ConsoleLeadFadeFrom`–`To` (0.008–0.035: racing uses little of the rim, so
 the spring's kθ stays small), sign held inside FadeFrom, gated on |τ|, 4/s,
 added after the rise limit (full lead reaches ±1); `lead +0.42` on status.
-The code defaults are the tested baseline (d436fb8, "pretty amazing" in EVO;
+The code defaults are the v1.0.0 baseline ("V1": f16e125 plus the tested
+config, autocentre off, ConsoleBase 0.05, 3 springs; best so far in EVO;
 `InvertForce` stays per game, false). `presets/*.json` (baseline,
 more-fight, light; embedded in the exe) are applied by `WheelBridge preset
 <name>` (`Presets.cs`: merge into the config, unknown keys refused, `.bak`
@@ -121,7 +122,7 @@ on hardware); 10 implausible packets on a fresh open rest it for 30 s;
 status `tel evo (waiting)` when not live. A forward-gear change fires the shift kick and
 suppresses the paddle kick; `RevBuzz`/`KerbRumble` are off by default. None
 of it has run against a game yet.
-`Ffb.ShiftKick`: upshift kick (0.6 for 60 ms, small motor 255 for 80 ms)
+`Ffb.ShiftKick`: upshift kick (0.6 for 60 ms, small motor 255 for 100 ms)
 and downshift clunk (taps 0.5/0.3 of 40 ms with a 40 ms gap, big motor 255
 for 140 ms), against the rim's side, from telemetry or the paddles (RB up,
 LB down), logged per kick; the kick's rumble replaces the texture while it
@@ -152,6 +153,9 @@ default. Periodic effects are still collapsed into the one torque on the host.
 
 The wheel's **AC adapter must be plugged in** or the motors are unpowered and
 every result is a zero.
+
+Release: v1.0.0 (`Version` in the csproj, `AppVersion.Text`, shown by
+`--version`, `help` and the `run` header; `CHANGELOG.md`; MIT `LICENSE`).
 
 ## Layout
 

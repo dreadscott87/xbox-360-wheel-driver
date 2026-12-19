@@ -116,7 +116,7 @@ public static class MotorDiscovery
 
         // Never send anything on the danger list (power-off, input kill, the
         // delayed reset of payload type 03 - which is what dropped the wheel
-        // after "command byte 0x04" on cortana: the reset came ~2 s after 0x03).
+        // after "command byte 0x04" on the test PC: the reset came ~2 s after 0x03).
         foreach (var unsafeCandidate in candidates.Where(IsDangerous).ToList())
         {
             Console.WriteLine($"Skipping {unsafeCandidate.Label}: " +
