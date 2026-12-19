@@ -17,7 +17,8 @@ public readonly record struct GearShift(int From, int To)
 public sealed class TelemetryEffects
 {
     private readonly TelemetryConfig _config;
-    private int _lastGear = -1;
+    private int _lastForward = -1;
+    private double _leftForwardMs = double.NaN;
 
     public TelemetryEffects(TelemetryConfig config) => _config = config;
 
@@ -28,21 +29,35 @@ public sealed class TelemetryEffects
 
     /// <summary>
     /// One tick with the current sample (null = no telemetry). The shift
-    /// when the gear changed between two forward gears (both raw gear 2 or
-    /// more), up or down; into or out of neutral or reverse is not one.
+    /// when a forward gear (raw 2 or more) follows a different forward gear,
+    /// up or down. EVO reports neutral for a sample or two on every shift
+    /// (3, N, 4 on hardware), so the last forward gear is kept through N
+    /// (and R) for up to ShiftNeutralMaxMs; a longer stay is a real neutral
+    /// and the next gear is no shift.
     /// </summary>
-    public GearShift? Update(TelemetrySample? sample)
+    public GearShift? Update(TelemetrySample? sample, double nowMs = 0)
     {
         if (sample is null)
         {
             ReportsGears = false;
-            _lastGear = -1;
+            _lastForward = -1;
+            _leftForwardMs = double.NaN;
             return null;
         }
         ReportsGears = _config.GearShifts;
-        int gear = sample.Gear, last = _lastGear;
-        _lastGear = gear;
-        if (last >= 2 && gear >= 2 && gear != last && _config.GearShifts)
+        int gear = sample.Gear;
+        if (gear < 2)
+        {
+            // N or R: note when the forward gear was left.
+            if (double.IsNaN(_leftForwardMs))
+                _leftForwardMs = nowMs;
+            return null;
+        }
+        int last = _lastForward;
+        bool quick = double.IsNaN(_leftForwardMs) || nowMs - _leftForwardMs <= _config.ShiftNeutralMaxMs;
+        _lastForward = gear;
+        _leftForwardMs = double.NaN;
+        if (last >= 2 && gear != last && quick && _config.GearShifts)
         {
             Shifts++;
             return new GearShift(last, gear);

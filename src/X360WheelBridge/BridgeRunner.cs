@@ -304,7 +304,7 @@ public sealed class BridgeRunner : IDisposable
                     if (_telemetry is not null && _telemetryEffects is not null)
                     {
                         var sample = _telemetry.Current?.Sample;
-                        var shift = _telemetryEffects.Update(sample);
+                        var shift = _telemetryEffects.Update(sample, nowMs);
                         if (_kicks is not null)
                         {
                             // Telemetry knows the real gear (automatics too): it

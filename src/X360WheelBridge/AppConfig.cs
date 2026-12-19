@@ -707,6 +707,9 @@ public sealed class TelemetryConfig
     /// <summary>Fire Ffb.ShiftKick on a gear change seen in telemetry (automatic gearboxes too); the paddle kick is suppressed meanwhile.</summary>
     public bool GearShifts { get; set; } = true;
 
+    /// <summary>Gear shifts: the longest stay in neutral between two forward gears that still counts as one shift, ms (EVO shows N briefly on every shift).</summary>
+    public double ShiftNeutralMaxMs { get; set; } = 400;
+
     /// <summary>Small rumble motor rises near the rev limit. Off by default (unverified).</summary>
     public bool RevBuzz { get; set; } = false;
 
@@ -994,6 +997,7 @@ public sealed class AppConfig
         Telemetry.RevBuzzFrom = Math.Clamp(Telemetry.RevBuzzFrom, 0.5, 0.99);
         Telemetry.RevBuzzLevel = Math.Clamp(Telemetry.RevBuzzLevel, 0, 255);
         Telemetry.KerbRumbleLevel = Math.Clamp(Telemetry.KerbRumbleLevel, 0, 255);
+        Telemetry.ShiftNeutralMaxMs = Math.Clamp(Telemetry.ShiftNeutralMaxMs, 0.0, 5000.0);
         Telemetry.SpeedLightKmh = Math.Clamp(Telemetry.SpeedLightKmh, 0.0, 300.0);
         Telemetry.SpeedFullKmh = Math.Clamp(Telemetry.SpeedFullKmh, Telemetry.SpeedLightKmh, 400.0);
         Telemetry.LowSpeedWeight = Math.Clamp(Telemetry.LowSpeedWeight, 0.0, 1.0);

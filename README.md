@@ -402,6 +402,7 @@ line, and everything else carries on.
 | --- | --- | --- |
 | `Telemetry.Enabled` | `true` | Read telemetry when a supported game runs (raw effect mode). |
 | `Telemetry.GearShifts` | `true` | `Ffb.ShiftKick` on a gear change between forward gears seen in telemetry, instead of on the paddles. |
+| `Telemetry.ShiftNeutralMaxMs` | `400` | EVO shows neutral for a sample or two on every shift (3, N, 4): a forward gear after at most this long in N (or R) still counts as a shift from the last forward gear. Longer is a real neutral: no kick. |
 | `Telemetry.RevBuzz` | `false` | Small rumble motor rising from `RevBuzzFrom` (0.92) of the max rpm to `RevBuzzLevel` (140 of 255) at the limiter. Unverified. |
 | `Telemetry.SpeedWeight` | `true` | Power steering: with telemetry speed, the spring's floor (`ConsoleBase`) and the on-wheel damper are scaled from `LowSpeedWeight` (0.35) at a standstill, rising smoothly from `SpeedLightKmh` (10) to full at `SpeedFullKmh` (80). The damper changes go to the wheel only on a step of 0.05, at most 5/s. Status: `spd 45 wt 0.71`. No telemetry: unchanged. |
 | `Telemetry.KerbRumble` | `false` | Small rumble motor from the game's `kerbVibration` (0–1), up to `KerbRumbleLevel` (200). Unverified. |

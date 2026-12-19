@@ -2325,6 +2325,22 @@ Console.WriteLine("Telemetry: physics page parsing, gear shifts, sanity rejectio
     Check("R: no shift", te.Update(G(0)) is null && te.Update(G(2)) is null, "");
     Check("telemetry gone: gears not reported (paddles back)", te.Update(null) is null && !te.ReportsGears, "");
     Check("after a gap: no shift on the first sample", te.Update(G(5)) is null, "");
+    // EVO on hardware: neutral for a sample or two on every shift.
+    var ev = new X360WheelBridge.Telemetry.TelemetryEffects(new TelemetryConfig());
+    ev.Update(G(4), 0);                       // 3rd
+    Check("3, N, 4: N alone is no shift", ev.Update(G(1), 10) is null, "");
+    var up34 = ev.Update(G(5), 40);           // 4th, 30 ms later
+    Check("3, N, 4: an upshift g3→g4", up34 is { Up: true } a34 && a34.LogText == "kick up g3\u2192g4", $"{up34}");
+    ev.Update(G(1), 2000);
+    var dn43 = ev.Update(G(4), 2050);
+    Check("4, N, 3: a downshift g4→g3", dn43 is { Up: false } d43 && d43.LogText == "kick down g4\u2192g3", $"{dn43}");
+    ev.Update(G(1), 3000); ev.Update(G(1), 3200);
+    Check("N for 400 ms still counts (the limit)", ev.Update(G(5), 3400) is { Up: true }, "");
+    ev.Update(G(1), 5000); ev.Update(G(1), 5300);
+    Check("a long neutral (1 s): no kick", ev.Update(G(4), 6000) is null, "");
+    ev.Update(G(0), 7000);
+    Check("R ignored: 3rd, R, 3rd is no shift", ev.Update(G(4), 7100) is null, "");
+    Check("several N samples within the limit: one shift", ev.Update(G(1), 8000) is null && ev.Update(G(1), 8020) is null && ev.Update(G(5), 8060) is { Up: true } && ev.Update(G(5), 8070) is null, "");
     var teOff = new X360WheelBridge.Telemetry.TelemetryEffects(new TelemetryConfig { GearShifts = false });
     Check("GearShifts off: never", teOff.Update(G(2)) is null && teOff.Update(G(3)) is null && !teOff.ReportsGears, "");
 
