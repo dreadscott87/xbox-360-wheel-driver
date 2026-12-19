@@ -48,6 +48,7 @@ public sealed class OutputScheduler
         public bool BlocksAll;     // device control / create: updates wait behind it
         public double GapAfterMs;
         public char AckClass;      // '9', 'A' or '\0'
+        public bool Urgent;        // one-shot jolts: before everything else, still within the budget
     }
 
     private readonly List<Item> _control = new();
@@ -82,15 +83,17 @@ public sealed class OutputScheduler
     public long SentOf(Kind kind) => _sentByKind[(int)kind];
 
     /// <summary>Queues one packet (any thread, under the caller's lock).</summary>
-    public void Enqueue(byte[] packet)
+    public void Enqueue(byte[] packet, bool urgent = false)
     {
         var item = Classify(packet);
+        item.Urgent = urgent;
         if (item.MergeKey is not null)
         {
             for (int i = 0; i < _updates.Count; i++)
             {
                 if (_updates[i].MergeKey == item.MergeKey)
                 {
+                    item.Urgent |= _updates[i].Urgent;   // a kick replaced by a newer level stays first
                     _updates[i] = item;   // the latest value, in the oldest one's place
                     Merged++;
                     return;
@@ -128,7 +131,18 @@ public sealed class OutputScheduler
 
         Item? pick = null;
         int updateIndex = -1;
-        foreach (var kind in new[] { Kind.Constant, Kind.Spring })
+        // Urgent one-shots (Ffb.ShiftKick, Ffb.Impact) first: one packet each
+        // at the start and end of a jolt, inside the same budget.
+        for (int i = 0; i < _updates.Count && !setupQueued; i++)
+        {
+            if (_updates[i].Urgent && (_updates[i].AckClass == '\0' || roomInFlight))
+            {
+                updateIndex = i;
+                pick = _updates[i];
+                break;
+            }
+        }
+        foreach (var kind in pick is null ? new[] { Kind.Constant, Kind.Spring } : Array.Empty<Kind>())
         {
             updateIndex = FindUpdate(kind, setupQueued, roomInFlight);
             if (updateIndex >= 0) { pick = _updates[updateIndex]; break; }

@@ -30,6 +30,7 @@
     <Compile Include="../../src/X360WheelBridge/Ffb/CentringModel.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/HybridForce.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/ConsoleForce.cs" />
+    <Compile Include="../../src/X360WheelBridge/Ffb/KickEffects.cs" />
     <Compile Include="../../src/X360WheelBridge/Diagnostics/BenchVerdicts.cs" />
     <Compile Include="../../src/X360WheelBridge/Diagnostics/LatencyProbe.cs" />
     <Compile Include="../../src/X360WheelBridge/Diagnostics/PadRumbleLog.cs" />

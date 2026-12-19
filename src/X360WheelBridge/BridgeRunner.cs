@@ -125,6 +125,8 @@ public sealed class BridgeRunner : IDisposable
         _engine.NativeConditionsActive = _wheelEffects is not null && config.Ffb.NativeConditions;
         _engine.HybridActive = _wheelEffects is not null && config.Ffb.Mode == FfbMode.Hybrid;
         _engine.ConsoleActive = _wheelEffects is not null && config.Ffb.Mode == FfbMode.Console;
+        if (_wheelEffects is not null && (config.Ffb.ShiftKick || config.Ffb.Impact))
+            _kicks = new KickEffects(config.Ffb, KickEffects.GearMask(config.Ffb));
         _engine.HybridTrackUpdateHz = config.Ffb.HybridTrackUpdateHz;
         ModeDescription = config.Ffb.Mode == FfbMode.Console
             ? _engine.ConsoleActive
@@ -242,6 +244,7 @@ public sealed class BridgeRunner : IDisposable
                 }
 
                 FeedControls(report, nowMs);
+                _kicks?.OnButtons(_buttons.State, nowMs, report.SteeringNormalized);
 
                 if (nowMs >= _nextFfbMs)
                 {
@@ -273,6 +276,13 @@ public sealed class BridgeRunner : IDisposable
                                      "Check the spring's sign with: WheelBridge spring 0.3 6000 0.5");
                         }
                     }
+                    if (_kicks is not null)
+                    {
+                        // One-shot jolts, outside the engine's rise and slew limits.
+                        _kicks.OnGameForce(_engine.LastGameTorque, nowMs);
+                        torque = Math.Clamp(torque + _kicks.Force(nowMs), -1.0, 1.0);
+                        (_backend as RawBackend)?.SetKickRumble(_kicks.Rumble(nowMs));
+                    }
                     _backend.SetForce(NoForce ? 0.0 : torque);
                     if (_latency is not null)
                         SampleLatency(motion.Position, updatesBefore);
@@ -280,7 +290,7 @@ public sealed class BridgeRunner : IDisposable
                     // Texture on the rumble motors, alongside the steering
                     // torque (raw Effect mode only; elsewhere the rumble
                     // channels already carry the torque).
-                    if ((_rumbleTexture || _forwardRumble) && _backend is RawBackend { EffectOutput: not null } raw)
+                    if ((_rumbleTexture || _forwardRumble || _kicks is not null) && _backend is RawBackend { EffectOutput: not null } raw)
                     {
                         var (small, big) = _engine.Rumble;
                         raw.SetRumble(small, big);
@@ -299,6 +309,8 @@ public sealed class BridgeRunner : IDisposable
                 // game restarted. The wheel-side motor setup redoes itself.
                 _buttons.Reset();
                 _lead.Reset();
+                _kicks?.Reset();
+                (_backend as RawBackend)?.SetKickRumble(0);
                 // A handbrake must not stay pulled while the wheel is away.
                 foreach (var (map, ramp) in _buttonAxes)
                 {
@@ -587,6 +599,7 @@ public sealed class BridgeRunner : IDisposable
     }
 
     private long _rejectionsSeen;
+    private readonly KickEffects? _kicks;
     private byte? _autocentreSent;
     private long _autocentreSetups = -1;
 

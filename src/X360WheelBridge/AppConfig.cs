@@ -512,6 +512,36 @@ public sealed class FfbConfig
     /// </summary>
     public int RumbleImpactMaxMs { get; set; } = 200;
 
+    /// <summary>Raw effect mode: a jolt on a gear paddle press (rumble on both motors, plus an optional force tick).</summary>
+    public bool ShiftKick { get; set; } = true;
+
+    /// <summary>Buttons that count as gear shifts (Pad.Buttons names: LB, RB, A, ...). Default the paddles.</summary>
+    public List<string>? ShiftKickButtons { get; set; }
+
+    /// <summary>Shift kick: rumble level on both motors, 0-255.</summary>
+    public int ShiftKickRumble { get; set; } = 200;
+
+    /// <summary>Shift kick: rumble length, ms.</summary>
+    public int ShiftKickMs { get; set; } = 60;
+
+    /// <summary>Shift kick: a constant-force pulse of this size (0-1) for 30 ms. 0 = rumble only.</summary>
+    public double ShiftKickForce { get; set; } = 0.25;
+
+    /// <summary>Shift kick: the pulse pushes toward the centre (else it alternates in sign each shift).</summary>
+    public bool ShiftKickTowardCentre { get; set; } = false;
+
+    /// <summary>A rumble burst on a sudden step in the game's force (kerbs, hits).</summary>
+    public bool Impact { get; set; } = true;
+
+    /// <summary>Impact: |change in the game's force| over 30 ms that counts as a hit (0-2).</summary>
+    public double ImpactThreshold { get; set; } = 0.25;
+
+    /// <summary>Impact: rumble level on both motors, 0-255.</summary>
+    public int ImpactRumble { get; set; } = 255;
+
+    /// <summary>Impact: burst length, ms.</summary>
+    public int ImpactMs { get; set; } = 80;
+
     /// <summary>
     /// Lowest rumble level actually sent, as a percentage, once there is any
     /// rumble at all. On the wheel 25% on its own is not felt and 50% is, so
@@ -805,6 +835,12 @@ public sealed class AppConfig
         Ffb.RumbleMinFrequencyHz = Math.Clamp(Ffb.RumbleMinFrequencyHz, 1.0, 500.0);
         Ffb.RumbleHighFrequencyHz = Math.Clamp(Ffb.RumbleHighFrequencyHz, 1.0, 1000.0);
         Ffb.RumbleImpactMaxMs = Math.Clamp(Ffb.RumbleImpactMaxMs, 0, 2000);
+        Ffb.ShiftKickRumble = Math.Clamp(Ffb.ShiftKickRumble, 0, 255);
+        Ffb.ShiftKickMs = Math.Clamp(Ffb.ShiftKickMs, 0, 1000);
+        Ffb.ShiftKickForce = Math.Clamp(Ffb.ShiftKickForce, 0.0, 1.0);
+        Ffb.ImpactThreshold = Math.Clamp(Ffb.ImpactThreshold, 0.01, 2.0);
+        Ffb.ImpactRumble = Math.Clamp(Ffb.ImpactRumble, 0, 255);
+        Ffb.ImpactMs = Math.Clamp(Ffb.ImpactMs, 0, 1000);
         Ffb.RumbleFloorPercent = Math.Clamp(Ffb.RumbleFloorPercent, 0.0, 100.0);
         Input ??= new InputConfig();
         Input.ButtonDebounceMs = Math.Clamp(Input.ButtonDebounceMs, 0, 250);

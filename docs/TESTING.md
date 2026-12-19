@@ -276,6 +276,10 @@ wheel (−127…127, + = right).
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
   shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
   and report whether it still bounces.
+- **shift kick and kerbs**: shift up and down with the paddles: a short
+  jolt each time? Too much: `ShiftKickForce` 0.1 or 0 (rumble only), or
+  lower `ShiftKickRumble`. Ride a kerb: a burst? If it fires on ordinary
+  corners, raise `ImpactThreshold` to 0.4.
 - **stacking**: `WheelBridge damper 1 10000 1`, then `… 2`, `… 3`: is
   each heavier? If yes, try `Ffb.WheelDamperCount` 2–3 in Console mode
   against the hands-off wobble, then `ConsoleSpringCount` 2 for more

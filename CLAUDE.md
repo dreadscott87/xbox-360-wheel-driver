@@ -90,6 +90,9 @@ magnitudes growing with cornering, flags 0 (PROTOCOL.md 4.4). So
 LP|τ|, centre 0, sign ignored, as a spring effect at 7 or (`ConsoleSpringSource`
 Autocentre) the wheel's autocentre via device gain `40|n`; no constant force
 by default. Unverified on hardware; `autocentre <0-1>` benches it.
+`Ffb.ShiftKick` (gear paddles LB/RB: rumble 200 for 60 ms + a 0.25 force
+pulse for 30 ms) and `Ffb.Impact` (|Δτ| > 0.25 in 30 ms: rumble 255 for 80 ms)
+live in `Ffb/KickEffects.cs`; their rumble edges are urgent in the scheduler.
 `Ffb.WheelDamperCount` / `ConsoleSpringCount` (1–3) stack identical
 effects (dampers 2, 9, 10; springs 7, 11, 12; at most 16 slots), in case the
 wheel sums them; `damper <c> [ms] [n]` benches it. `BridgeDamping` works in

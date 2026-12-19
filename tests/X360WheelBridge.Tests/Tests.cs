@@ -1870,5 +1870,63 @@ Console.WriteLine("Effect stacking: WheelDamperCount, ConsoleSpringCount");
 }
 
 Console.WriteLine();
+Console.WriteLine("Shift kick and impact bursts");
+{
+    const ushort LB = 0x0100, RB = 0x0200, A = 0x1000;
+    var kc = new FfbConfig();
+    Check("defaults: shift kick on, 200 for 60 ms, force 0.25; impact on, 0.25 -> 255 for 80 ms",
+        kc.ShiftKick && kc.ShiftKickRumble == 200 && kc.ShiftKickMs == 60 && kc.ShiftKickForce == 0.25
+        && kc.Impact && kc.ImpactThreshold == 0.25 && kc.ImpactRumble == 255 && kc.ImpactMs == 80, "");
+    var k = new KickEffects(kc, LB | RB);
+    k.OnButtons(0, 0, 0);
+    k.OnButtons(A, 10, 0);
+    Check("a non-gear button: no kick", k.Rumble(11) == 0 && k.Force(11) == 0, "");
+    k.OnButtons(A | RB, 20, 0);
+    Check("paddle press: rumble 200 at once", k.Rumble(20) == 200 && k.Rumble(79) == 200, $"{k.Rumble(20)}");
+    Check("... over after 60 ms", k.Rumble(80) == 0, $"{k.Rumble(80)}");
+    double f1 = k.Force(25);
+    Check("... with a 0.25 force pulse for 30 ms", Math.Abs(f1) == 0.25 && k.Force(50) == 0, $"{f1} then {k.Force(50)}");
+    k.OnButtons(A | RB, 30, 0);
+    Check("held paddle: one kick only", k.Shifts == 1, $"{k.Shifts}");
+    k.OnButtons(A, 200, 0);
+    k.OnButtons(A | LB, 300, 0);
+    Check("next shift: the pulse alternates", k.Shifts == 2 && k.Force(305) == -f1, $"{k.Force(305)}");
+
+    var toward = new KickEffects(new FfbConfig { ShiftKickTowardCentre = true }, LB | RB);
+    toward.OnButtons(RB, 0, 0.4);
+    Check("toward centre: rim right -> pulse left", toward.Force(1) < 0, $"{toward.Force(1)}");
+    var off = new KickEffects(new FfbConfig { ShiftKick = false }, LB | RB);
+    off.OnButtons(RB, 0, 0);
+    Check("ShiftKick false: nothing", off.Rumble(1) == 0 && off.Force(1) == 0, "");
+    var rumbleOnly = new KickEffects(new FfbConfig { ShiftKickForce = 0 }, LB | RB);
+    rumbleOnly.OnButtons(RB, 0, 0);
+    Check("ShiftKickForce 0: rumble only", rumbleOnly.Rumble(1) == 200 && rumbleOnly.Force(1) == 0, "");
+    Check("default gear buttons are LB and RB", KickEffects.GearMask(new FfbConfig()) == (LB | RB) && KickEffects.GearMask(new FfbConfig { ShiftKickButtons = new() { "A" } }) == A, "");
+
+    // Impact: a step of 0.4 within 30 ms fires; a slow ramp of the same size does not.
+    var imp = new KickEffects(kc, 0);
+    for (int i = 0; i <= 20; i++) imp.OnGameForce(0.1, i * 5);
+    imp.OnGameForce(0.5, 105);
+    Check("a 0.4 step: impact burst 255", imp.Impacts == 1 && imp.Rumble(106) == 255 && imp.Rumble(184) == 255 && imp.Rumble(186) == 0, $"{imp.Impacts}");
+    var ramp = new KickEffects(kc, 0);
+    for (int i = 0; i <= 200; i++) ramp.OnGameForce(0.1 + 0.4 * i / 200.0, i * 5);
+    Check("the same change over a second: no impact", ramp.Impacts == 0, $"{ramp.Impacts}");
+    var chatter = new KickEffects(kc, 0);
+    for (int i = 0; i <= 40; i++) chatter.OnGameForce(i % 2 == 0 ? 0 : 0.6, i * 5);
+    Check("repeated steps: at most one burst per 150 ms", chatter.Impacts <= 2, $"{chatter.Impacts}");
+
+    // Scheduler: a kick's rumble goes before a queued constant, inside the budget.
+    var sch = new OutputScheduler(100, 2, 150);
+    sch.Enqueue(WheelProtocol.ConstantParams(1, 20));
+    sch.Enqueue(WheelProtocol.Rumble(200, 200), urgent: true);
+    var first = sch.Next(0);
+    Check("urgent rumble goes first", first is not null && OutputScheduler.Describe(first).Kind == OutputScheduler.Kind.Rumble, "");
+    Check("... and still waits for the budget slot", sch.Next(5) is null && sch.Next(10) is { } c && OutputScheduler.Describe(c).Kind == OutputScheduler.Kind.Constant, "");
+    sch.Enqueue(WheelProtocol.Rumble(200, 200), urgent: true);
+    sch.Enqueue(WheelProtocol.Rumble(30, 30));
+    Check("a newer level replacing a queued kick stays first", sch.Next(20) is { } r && r[5] == 30 && sch.Merged >= 1, "");
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

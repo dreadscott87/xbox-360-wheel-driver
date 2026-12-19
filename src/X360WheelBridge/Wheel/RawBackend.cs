@@ -632,8 +632,20 @@ public sealed class RawBackend : IWheelBackend
         // Game rumble from the virtual pad (Pad.ForwardRumble): the louder wins.
         s = Math.Max(s, _externalSmall);
         b = Math.Max(b, _externalBig);
-        SendRumble(s, b);
+        // Ffb.ShiftKick / Ffb.Impact: absolute levels, not scaled by RumbleGain.
+        byte kick = _kickRumble;
+        s = Math.Max(s, kick);
+        b = Math.Max(b, kick);
+        bool kickEdge = kick != _kickSent;
+        _kickSent = kick;
+        SendRumble(s, b, urgent: kickEdge);
     }
+
+    private volatile byte _kickRumble;
+    private byte _kickSent;
+
+    /// <summary>Shift kick / impact rumble on both motors (0 = none), combined on the next <see cref="SetRumble"/>; its start and end go out first.</summary>
+    public void SetKickRumble(byte level) => _kickRumble = level;
 
     private volatile byte _externalSmall, _externalBig;
 
@@ -648,15 +660,15 @@ public sealed class RawBackend : IWheelBackend
         _externalBig = big;
     }
 
-    private void SendRumble(byte small, byte big)
+    private void SendRumble(byte small, byte big, bool urgent = false)
     {
         double now = _rumbleClock.Elapsed.TotalMilliseconds;
         bool changed = small != _rumbleSmall || big != _rumbleBig;
         bool stopping = changed && small == 0 && big == 0;
         bool refresh = !changed && (small | big) != 0 && now - _rumbleSentMs >= RumbleRefreshMs;
-        if (!stopping && !refresh && !(changed && now - _rumbleSentMs >= RumbleMinIntervalMs))
+        if (!stopping && !refresh && !(changed && (urgent || now - _rumbleSentMs >= RumbleMinIntervalMs)))
             return;
-        SendRawPacket(WheelProtocol.Rumble(small, big));
+        SendRawPacket(WheelProtocol.Rumble(small, big), urgent && changed);
         _rumbleSmall = small;
         _rumbleBig = big;
         _rumbleSentMs = now;
@@ -685,7 +697,10 @@ public sealed class RawBackend : IWheelBackend
     /// Sends one packet. Refuses anything on <see cref="WheelProtocol.WhyDangerous"/>'s
     /// list (power-off, input kill, resets) by throwing.
     /// </summary>
-    public void SendRawPacket(ReadOnlySpan<byte> packet)
+    public void SendRawPacket(ReadOnlySpan<byte> packet) => SendRawPacket(packet, urgent: false);
+
+    /// <summary>As <see cref="SendRawPacket(ReadOnlySpan{byte})"/>; urgent packets go out first through the scheduler.</summary>
+    public void SendRawPacket(ReadOnlySpan<byte> packet, bool urgent)
     {
         string? danger = WheelProtocol.WhyDangerous(packet);
         if (danger is not null)
@@ -696,7 +711,7 @@ public sealed class RawBackend : IWheelBackend
             {
                 if (_scheduler is { } scheduler)
                 {
-                    scheduler.Enqueue(packet.ToArray());
+                    scheduler.Enqueue(packet.ToArray(), urgent);
                     _wake.Set();
                     return;
                 }

@@ -78,6 +78,8 @@ if (noFfbFlag)
     config.Ffb.WheelFriction = 0;
     config.Ffb.NativeConditions = false;
     config.Ffb.RumbleMode = RumbleMode.Off;
+    config.Ffb.ShiftKick = false;
+    config.Ffb.Impact = false;
 }
 config.Validate();
 

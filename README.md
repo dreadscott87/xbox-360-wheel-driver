@@ -278,6 +278,9 @@ The settings that matter most:
 | `Ffb.RumbleMinFrequencyHz` | `15` | Periodic effects at or above this frequency count as texture. |
 | `Ffb.RumbleHighFrequencyHz` | `40` | Texture at or above this goes to the small motor, below it to the big one. |
 | `Ffb.RumbleImpactMaxMs` | `200` | Constant/ramp effects this short or shorter count as impacts (big motor). 0 = off. |
+| `Ffb.ShiftKick` | `true` | Raw effect mode: a jolt when a gear button is pressed, as the 360 wheel gave on gear changes: both rumble motors at `ShiftKickRumble` (200/255) for `ShiftKickMs` (60), plus a `ShiftKickForce` (0.25) constant-force pulse for 30 ms, alternating in sign each shift or, with `ShiftKickTowardCentre`, toward the centre. 0 force = rumble only. The rumble's start and end go out ahead of everything else, within `MaxPacketsPerSecond`; the pulse skips the rise and slew limits. |
+| `Ffb.ShiftKickButtons` | `["LB", "RB"]` | The gear buttons, by `Pad.Buttons` names (the paddles by default). |
+| `Ffb.Impact` | `true` | A rumble burst at `ImpactRumble` (255) for `ImpactMs` (80) when the game's force jumps by more than `ImpactThreshold` (0.25) within 30 ms (kerbs, hits), at most one per 150 ms. Separate from `RumbleImpactMaxMs`, which only picks out a game's own short effects; EVO sends one constant force, so a step in it is the only sign of a kerb. |
 | `Ffb.RumbleFloorPercent` | `40` | Any rumble is lifted to at least this level: 25% alone is not felt on the wheel, 50% is. |
 | `Input.ButtonAxes` | `{"B": "RX"}` | Buttons that also drive a vJoy axis: full while held, rest when released. For handbrake and clutch bindings that only accept an axis. `{}` turns it off. |
 | `Input.ButtonAxisRampMs` | `0` | Travel time for a button-axis, rest to full and back. 0 = instant; 80 gives a softer pull. |
