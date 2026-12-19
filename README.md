@@ -393,10 +393,13 @@ The status line shows `tel evo g4 6200rpm`; the header lists the providers.
 | Assetto Corsa EVO | `Local\acevo_pmf_physics`, `_static` | Layout from Kunos's guide as mirrored by [kerb](https://github.com/mvoof/kerb) and [live-telemetry-evo](https://github.com/albertowd/live-telemetry-evo); not yet run against the game. |
 | Assetto Corsa Competizione, Assetto Corsa, AC Rally | `Local\acpmf_physics`, `_static` | The classic AC layout (same physics field order, max rpm from the static page); not yet run against the games. |
 
-Offsets change between game patches. If the values do not make sense
-(gear outside R..10, rpm over 25000, speed over 500 km/h, ten packets in a
-row), that game's telemetry switches itself off for the session with one log
-line, and everything else carries on.
+If the data stops (a new level or session, a game restart), the bridge
+closes the mapping after 2 s and reopens it every 2 s (`Telemetry (evo):
+stale, reopening`, then `reconnected`); the status line shows `tel evo
+(waiting)` meanwhile. Offsets change between game patches: if a fresh
+connection reads nothing but nonsense (gear outside R..10, rpm over 25000,
+speed over 500 km/h, ten packets in a row), that provider rests for 30 s
+with one log line and tries again; everything else carries on.
 
 | Setting | Default | What it does |
 | --- | --- | --- |

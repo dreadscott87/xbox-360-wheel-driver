@@ -110,9 +110,14 @@ public class SharedMemoryTelemetry : ITelemetryProvider
 {
     public const double PollIntervalMs = 10.0;
     public const double RetryMs = 2000.0;
+    /// <summary>No new packet for this long: the sample is dropped (paused, menu, loading).</summary>
     public const double StaleMs = 1000.0;
-    /// <summary>Implausible new packets in a row before the provider gives up (one may be a torn read).</summary>
+    /// <summary>No new packet for this long: the view is closed and reopened (every RetryMs), as a new session may make a new mapping.</summary>
+    public const double ReopenAfterMs = 2000.0;
+    /// <summary>Implausible packets in a row, with none plausible since the open, before the provider rests (one may be a torn read).</summary>
     public const int RejectAfter = 10;
+    /// <summary>After a rejection, the provider tries again this much later.</summary>
+    public const double DisabledRetryMs = 30000.0;
 
     private readonly IPageSource _physics;
     private readonly IPageSource? _static;
@@ -124,8 +129,8 @@ public class SharedMemoryTelemetry : ITelemetryProvider
     private volatile bool _stop;
     private volatile TelemetrySample? _latest;
     private int _lastPacket = int.MinValue, _bad, _staticMaxRpm;
-    private double _lastNewMs = double.NegativeInfinity, _nextOpenMs;
-    private bool _announced;
+    private double _lastNewMs = double.NegativeInfinity, _nextOpenMs, _disabledUntilMs;
+    private bool _everConnected, _connected, _staleLogged, _plausibleSinceOpen;
 
     public SharedMemoryTelemetry(string name, string description, IPageSource physics, IPageSource? staticPage,
         bool staticHasMaxRpm, Action<string> log)
@@ -150,7 +155,16 @@ public class SharedMemoryTelemetry : ITelemetryProvider
 
     public string Name { get; }
     public string Description { get; }
+
+    /// <summary>Resting after implausible data; tries again <see cref="DisabledRetryMs"/> later.</summary>
     public bool Disabled { get; private set; }
+
+    /// <summary>True once this provider has had live data this run (the status line keeps showing it while it waits).</summary>
+    public bool EverConnected => _everConnected;
+
+    /// <summary>Reopens so far (stale or vanished mapping).</summary>
+    public int Reopens { get; private set; }
+
     public TelemetrySample? Latest => _latest;
 
     public void Start()
@@ -164,19 +178,32 @@ public class SharedMemoryTelemetry : ITelemetryProvider
     private void Run()
     {
         var clock = Stopwatch.StartNew();
-        while (!_stop && !Disabled)
+        while (!_stop)
         {
             try { Poll(clock.Elapsed.TotalMilliseconds); }
-            catch (Exception ex) { _log($"  Telemetry ({Name}): read failed ({ex.Message}); retrying."); _physics.Close(); }
+            catch (Exception ex) { _log($"  Telemetry ({Name}): read failed ({ex.Message}); reopening."); CloseAll(); }
             Thread.Sleep((int)PollIntervalMs);
         }
+    }
+
+    private void CloseAll()
+    {
+        _physics.Close();
+        _static?.Close();
+        _latest = null;
     }
 
     /// <summary>One poll (the thread calls it every 10 ms; tests call it directly).</summary>
     public void Poll(double nowMs)
     {
         if (Disabled)
-            return;
+        {
+            if (nowMs < _disabledUntilMs)
+                return;
+            Disabled = false;   // try the layout again: a game update or a new session may fix it
+            _bad = 0;
+            _nextOpenMs = nowMs;
+        }
         if (!_physics.IsOpen)
         {
             _latest = null;
@@ -186,25 +213,38 @@ public class SharedMemoryTelemetry : ITelemetryProvider
             if (!_physics.TryOpen())
                 return;
             _lastNewMs = nowMs;   // give a just-opened page time to tick
+            _plausibleSinceOpen = false;
+            _bad = 0;
             ReadStatic();
         }
 
         if (!_physics.Read(_buffer))
         {
-            _physics.Close();
+            // The mapping has gone: reopen on the next retry.
+            if (_connected)
+                _log($"  Telemetry ({Name}): mapping gone, reopening.");
+            _connected = false;
+            CloseAll();
             return;
         }
         int packet = PhysicsPage.Int(_buffer, PhysicsPage.PacketId);
         if (packet == _lastPacket)
         {
             if (nowMs - _lastNewMs > StaleMs)
-                _latest = null;   // paused, in a menu, or the game has gone
-            if (nowMs - _lastNewMs > 5 * RetryMs)
+                _latest = null;   // paused, in a menu, loading
+            if (nowMs - _lastNewMs > ReopenAfterMs)
             {
-                // A game restart makes a new mapping: drop the old one.
-                _physics.Close();
-                _static?.Close();
-                _announced = false;
+                // A new session may have made a new mapping: drop this view
+                // and handle and open the name again, every RetryMs.
+                if (_connected && !_staleLogged)
+                {
+                    _log($"  Telemetry ({Name}): stale, reopening.");
+                    _staleLogged = true;
+                }
+                _connected = false;
+                Reopens++;
+                CloseAll();
+                _nextOpenMs = Math.Max(_nextOpenMs, nowMs);
             }
             return;
         }
@@ -214,21 +254,27 @@ public class SharedMemoryTelemetry : ITelemetryProvider
         var sample = PhysicsPage.Parse(_buffer, _staticMaxRpm);
         if (PhysicsPage.Implausible(sample) is { } why)
         {
-            if (++_bad >= RejectAfter)
+            _latest = null;
+            // Only a fresh open that has never read sense counts against the
+            // layout; garbage mid-session (loading) just waits.
+            if (!_plausibleSinceOpen && ++_bad >= RejectAfter)
             {
                 Disabled = true;
-                _latest = null;
-                _physics.Close();
-                _static?.Close();
-                _log($"  Telemetry ({Name}): implausible data ({why}) - the layout does not match this game version. Telemetry off for this session.");
+                _disabledUntilMs = nowMs + DisabledRetryMs;
+                _connected = false;
+                CloseAll();
+                _log($"  Telemetry ({Name}): implausible data ({why}) - the layout may not match this game version. Trying again in 30 s.");
             }
             return;
         }
         _bad = 0;
-        if (!_announced)
+        _plausibleSinceOpen = true;
+        _staleLogged = false;
+        if (!_connected)
         {
-            _announced = true;
-            _log($"  Telemetry: {Description} connected.");
+            _connected = true;
+            _log(_everConnected ? $"  Telemetry ({Name}): reconnected." : $"  Telemetry: {Description} connected.");
+            _everConnected = true;
         }
         _latest = sample;
     }
@@ -280,6 +326,19 @@ public sealed class TelemetryHub : IDisposable
                     return (p, s);
             return null;
         }
+    }
+
+    /// <summary>
+    /// For the status line: the live provider's section, or "tel evo
+    /// (waiting) | " for the provider last connected (else the first) when
+    /// none is live, so a lost connection is plain to see.
+    /// </summary>
+    public string StatusText()
+    {
+        if (Current is { } c)
+            return TelemetryEffects.StatusText(c.Provider.Name, c.Sample);
+        var shown = _providers.FirstOrDefault(p => p is SharedMemoryTelemetry { EverConnected: true }) ?? _providers.FirstOrDefault();
+        return shown is null ? "" : $"tel {shown.Name} ({(shown.Disabled ? "off" : "waiting")}) | ";
     }
 
     public string Description => string.Join("; ", _providers.Select(p => p.Description)) + " - used when the game runs";

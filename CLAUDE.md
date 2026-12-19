@@ -115,8 +115,10 @@ kept); a test checks `baseline.json` equals the code defaults.
 `Telemetry/` reads game shared memory (AC EVO `Local\acevo_pmf_*`; AC1/ACC/
 AC Rally `Local\acpmf_*`; one physics layout, offsets from mvoof/kerb and
 live-telemetry-evo, 800 bytes): a 100 Hz thread per provider, opened only
-if present, retried every 2 s, new data by packetId, off for the session
-after 10 implausible packets. A forward-gear change fires the shift kick and
+if present, retried every 2 s, new data by packetId; no new packet for 2 s
+closes and reopens the mapping every 2 s (kicks vanished after a new level
+on hardware); 10 implausible packets on a fresh open rest it for 30 s;
+status `tel evo (waiting)` when not live. A forward-gear change fires the shift kick and
 suppresses the paddle kick; `RevBuzz`/`KerbRumble` are off by default. None
 of it has run against a game yet.
 `Ffb.ShiftKick`: upshift kick (0.6 for 60 ms, small motor 255 for 80 ms)

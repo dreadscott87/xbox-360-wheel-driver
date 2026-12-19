@@ -643,7 +643,7 @@ public sealed class BridgeRunner : IDisposable
                             (_rumbleTexture ? $"rmb {raw.LastRumble.Small,3}/{raw.LastRumble.Big,3} " : "")
                           : "") +
                       (_engine.HybridActive ? HybridStatusText(_engine.Hybrid) : "") +
-                      (_telemetry?.Current is { } tel ? TelemetryEffects.StatusText(tel.Provider.Name, tel.Sample) : "") +
+                      (_telemetry?.StatusText() ?? "") +
                       (_speedWeight?.SpeedKmh is { } spd ? SpeedWeight.StatusText(spd, _speedWeight.Factor) : "") +
                       (_engine.ConsoleActive ? ConsoleForce.StatusText(_engine.ConsoleKs, _config.Ffb.ConsoleSpringSource,
                           _config.Ffb.ConsoleAutoGain ? _engine.ConsoleScale : null,

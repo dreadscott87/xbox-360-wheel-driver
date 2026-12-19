@@ -2304,12 +2304,51 @@ Console.WriteLine("Telemetry: physics page parsing, gear shifts, sanity rejectio
     fake.Data = Page(2, 4, 4100, 85);
     prov.Poll(3110);
     Check("new packetId: live again", prov.Latest is { Gear: 4 }, "");
-    for (int i = 0; i < 9; i++) { fake.Data = Page(10 + i, 99, 4000, 80); prov.Poll(4000 + i * 10); }
-    Check("a few implausible packets (torn reads) do not disable it", !prov.Disabled, "");
-    fake.Data = Page(30, 99, 4000, 80); prov.Poll(4200);
-    Check("10 implausible packets in a row: disabled, one log line", prov.Disabled && log.Count(l => l.Contains("implausible")) == 1 && prov.Latest is null, string.Join("|", log));
-    fake.Data = Page(31, 3, 4000, 80); prov.Poll(4300);
-    Check("disabled stays off", prov.Latest is null, "");
+    for (int i = 0; i < 12; i++) { fake.Data = Page(10 + i, 99, 4000, 80); prov.Poll(4000 + i * 10); }
+    Check("implausible packets after good ones (loading): no sample, but not disabled", !prov.Disabled && prov.Latest is null, "");
+    fake.Data = Page(40, 4, 4100, 85); prov.Poll(4200);
+    Check("... and live again with the next good packet", prov.Latest is { Gear: 4 } && !log.Any(l => l.Contains("implausible")), "");
+
+    // Stale -> reopen: the packetId stops (a new level) for 2 s.
+    int opensBefore = fake.Opens;
+    prov.Poll(5000);
+    prov.Poll(6300);
+    prov.Poll(6310);
+    Check("stale 2 s: view closed and reopened, one log line", fake.Opens > opensBefore && log.Count(l => l.Contains("stale, reopening")) == 1 && prov.Latest is null,
+        $"opens {fake.Opens - opensBefore} | {string.Join("|", log)}");
+    prov.Poll(8400); prov.Poll(8410); prov.Poll(10500); prov.Poll(10510);
+    Check("still stale: reopened every 2 s, logged once", fake.Opens - opensBefore >= 3 && log.Count(l => l.Contains("stale, reopening")) == 1, $"{fake.Opens - opensBefore}");
+    fake.Data = Page(1, 3, 3000, 60);    // the new session's mapping, counting from 1
+    prov.Poll(10600);
+    Check("new data after reopening: live, \"reconnected\"", prov.Latest is { Gear: 3 } && log.Any(l => l.Contains("reconnected")), string.Join("|", log));
+
+    // The mapping disappears: reopened when it comes back.
+    fake.Present = false; fake.Close();
+    prov.Poll(11000);
+    Check("mapping gone: waiting", prov.Latest is null, "");
+    prov.Poll(13100);
+    fake.Present = true; fake.Data = Page(5, 4, 3000, 60);
+    prov.Poll(15200);
+    Check("mapping back: reopened and live", prov.Latest is { Gear: 4 }, "");
+
+    // A fresh open with nothing but garbage: rests, retries after 30 s.
+    var bad = new FakePage { Present = true };
+    var blog = new List<string>();
+    var bprov = new X360WheelBridge.Telemetry.SharedMemoryTelemetry("evo", "test", bad, null, false, blog.Add);
+    for (int i = 0; i < 12; i++) { bad.Data = Page(100 + i, 99, 4000, 80); bprov.Poll(i * 10); }
+    Check("10 implausible packets on a fresh open: disabled, one log line", bprov.Disabled && blog.Count(l => l.Contains("implausible")) == 1, string.Join("|", blog));
+    bad.Data = Page(200, 3, 4000, 80);
+    bprov.Poll(10_000);
+    Check("disabled: nothing for 30 s", bprov.Latest is null && bprov.Disabled, "");
+    bprov.Poll(31_000); bprov.Poll(31_010);
+    bad.Data = Page(201, 3, 4000, 80); bprov.Poll(31_020);
+    Check("after 30 s: tries again and reads", !bprov.Disabled && bprov.Latest is { Gear: 3 }, "");
+
+    // Status: tel evo (waiting) when not live.
+    var hub = new X360WheelBridge.Telemetry.TelemetryHub(prov);
+    Check("status: live provider", hub.StatusText().StartsWith("tel evo g"), hub.StatusText());
+    fake.Present = false; fake.Close(); prov.Poll(20_000);
+    Check("status: tel evo (waiting) when lost", hub.StatusText() == "tel evo (waiting) | ", hub.StatusText());
 
     // Gear shifts.
     var te = new X360WheelBridge.Telemetry.TelemetryEffects(new TelemetryConfig());
@@ -2416,7 +2455,8 @@ sealed class FakePage : X360WheelBridge.Telemetry.IPageSource
     public bool Present;
     public byte[] Data = Array.Empty<byte>();
     public bool IsOpen { get; private set; }
-    public bool TryOpen() => IsOpen = Present;
+    public int Opens;
+    public bool TryOpen() { if (Present) Opens++; return IsOpen = Present; }
     public bool Read(Span<byte> buffer) { buffer.Clear(); Data.AsSpan(0, Math.Min(Data.Length, buffer.Length)).CopyTo(buffer); return IsOpen; }
     public void Close() => IsOpen = false;
     public void Dispose() => Close();
