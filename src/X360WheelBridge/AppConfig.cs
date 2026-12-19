@@ -64,6 +64,13 @@ public enum ConsoleSpringSource
 
     /// <summary>The wheel's built-in autocentre, strength through device gain 0x40 | n.</summary>
     Autocentre,
+
+    /// <summary>
+    /// The spring effects at full strength, created once; the strength is the
+    /// device gain 0x40 | n (one tiny packet per change). The gain scales
+    /// every force on the wheel: dampers, friction, autocentre too.
+    /// </summary>
+    DeviceGain,
 }
 
 /// <summary>How Hybrid mode builds its on-wheel spring (Ffb.HybridStyle).</summary>
@@ -177,7 +184,7 @@ public sealed class FfbConfig
     /// How often vibration packets are pushed to the wheel. The wireless link
     /// will not usefully carry much more than this.
     /// </summary>
-    public double UpdateHz { get; set; } = 100.0;
+    public double UpdateHz { get; set; } = 200.0;
 
     /// <summary>
     /// Do not resend an unchanged value more often than this. Keeps the
@@ -232,18 +239,18 @@ public sealed class FfbConfig
     /// same block. If the wheel sums effects, the damping adds up past what
     /// one effect's coefficient 7F gives. Unverified on hardware.
     /// </summary>
-    public int WheelDamperCount { get; set; } = 1;
+    public int WheelDamperCount { get; set; } = 3;
 
     /// <summary>
     /// Console (source Effect): copies of the centring spring (1-3; indexes
     /// 7, 11, 12), updated together. Each copy's update rate is divided by
     /// the count, to stay within the packet budget. Unverified on hardware.
     /// </summary>
-    public int ConsoleSpringCount { get; set; } = 1;
+    public int ConsoleSpringCount { get; set; } = 3;
 
     /// <summary>The on-wheel damper actually used: <see cref="WheelDamper"/>, or its mode default.</summary>
     public double WheelDamperInUse =>
-        WheelDamper ?? (Mode == FfbMode.Hybrid ? 1.0 : 0.3);
+        WheelDamper ?? (Mode == FfbMode.Direct ? 0.3 : 1.0);
 
     /// <summary>
     /// Play the game's own condition effects (spring, damper, inertia,
@@ -257,7 +264,7 @@ public sealed class FfbConfig
     /// weight in the rim, alongside <see cref="WheelDamper"/>. 0..1; 0 turns
     /// it off. [x360tw] measured on-wheel friction as weak.
     /// </summary>
-    public double WheelFriction { get; set; } = 0.2;
+    public double WheelFriction { get; set; } = 1.0;
 
     /// <summary>
     /// Direct: the game's whole force goes through the constant effect (the
@@ -266,7 +273,7 @@ public sealed class FfbConfig
     /// with no loop delay; only the rest goes through the constant effect.
     /// See Ffb/HybridForce.cs.
     /// </summary>
-    public FfbMode Mode { get; set; } = FfbMode.Direct;
+    public FfbMode Mode { get; set; } = FfbMode.Console;
 
     /// <summary>
     /// Hybrid: Fit (default) fits the game's centring law and plays it as an
@@ -360,13 +367,13 @@ public sealed class FfbConfig
     public double HybridFadeBelow { get; set; } = 0.03;
 
     /// <summary>Console: spring strength with no game force (0..1).</summary>
-    public double ConsoleBase { get; set; } = 0.15;
+    public double ConsoleBase { get; set; } = 0;
 
     /// <summary>Console: spring strength added per unit of the game's smoothed |force|.</summary>
-    public double ConsoleGain { get; set; } = 1.5;
+    public double ConsoleGain { get; set; } = 2.5;
 
     /// <summary>Console: smoothing of |force| behind the strength, ms (time constant).</summary>
-    public double ConsoleSmoothMs { get; set; } = 120;
+    public double ConsoleSmoothMs { get; set; } = 300;
 
     /// <summary>Console: a very slow trim of the spring centre toward where the rim sits, ms time constant. 0 = centre fixed at 0.</summary>
     public double ConsoleCentreTrackMs { get; set; } = 0;
@@ -375,7 +382,17 @@ public sealed class FfbConfig
     public ConsoleSpringSource ConsoleSpringSource { get; set; } = ConsoleSpringSource.Effect;
 
     /// <summary>Console: share of the game's signed force, high-passed at 3 Hz, sent as constant force (kerbs, snaps). 0 = none.</summary>
-    public double ConsoleDirectGain { get; set; } = 0;
+    public double ConsoleDirectGain { get; set; } = 0.3;
+
+    /// <summary>
+    /// Console: learn the high end of the game's force (about its 95th
+    /// percentile) and map it to full spring strength, per game, stored in
+    /// %APPDATA%\WheelBridge\learned.json. Off: ConsoleGain is used.
+    /// </summary>
+    public bool ConsoleAutoGain { get; set; } = true;
+
+    /// <summary>Console, source DeviceGain: the lowest device gain used (0-1), so the dampers and friction never fade far.</summary>
+    public double ConsoleGainFloor { get; set; } = 0.35;
 
     /// <summary>Console: the small rumble motor also follows changes in the game's |force|.</summary>
     public bool ConsoleRumbleFromLoad { get; set; } = true;
@@ -405,13 +422,13 @@ public sealed class FfbConfig
     /// never adds a backlog. Tune: raise it while `run --latency` shows ACKs
     /// keeping up and input reports at ~8 ms.
     /// </summary>
-    public double MaxPacketsPerSecond { get; set; } = 60;
+    public double MaxPacketsPerSecond { get; set; } = 125;
 
     /// <summary>
     /// Raw run: most packets the wheel answers (PROTOCOL.md 4.0.5) that may be
     /// un-ACKed at once. Bounds the receiver's queue. 0 = no limit.
     /// </summary>
-    public int MaxInFlight { get; set; } = 2;
+    public int MaxInFlight { get; set; } = 0;
 
     /// <summary>Raw run: an ACK not back after this long counts as lost and frees its in-flight place.</summary>
     public double AckTimeoutMs { get; set; } = 150;
@@ -468,11 +485,15 @@ public sealed class FfbConfig
 
     /// <summary>
     /// Raw + Effect: leave the wheel's built-in centring spring on while the
-    /// bridge drives force feedback. Off by default, because games supply
-    /// their own spring and the two fight. It is always switched back on when
-    /// the bridge stops.
+    /// bridge drives force feedback. Not set: on in Console mode (it adds to
+    /// the centring and tested best there), off in Direct and Hybrid, where
+    /// the game supplies its own spring and the two fight. It is always
+    /// switched back on when the bridge stops.
     /// </summary>
-    public bool KeepWheelAutocentre { get; set; } = false;
+    public bool? KeepWheelAutocentre { get; set; }
+
+    /// <summary>Not set: on in Console mode (tested best on hardware), off otherwise.</summary>
+    public bool KeepWheelAutocentreInUse => KeepWheelAutocentre ?? Mode == FfbMode.Console;
 
     /// <summary>
     /// Raw + Effect: route texture to the rumble motors as well (road noise,
@@ -488,10 +509,10 @@ public sealed class FfbConfig
     /// it if the rumble buzzes on smooth road; lower it if kerbs are not
     /// felt. Full rumble is reached at 0.12.
     /// </summary>
-    public double RumbleTextureThreshold { get; set; } = 0.03;
+    public double RumbleTextureThreshold { get; set; } = 0.015;
 
     /// <summary>Scales the rumble level, 0 (none) to 4.</summary>
-    public double RumbleGain { get; set; } = 1.0;
+    public double RumbleGain { get; set; } = 2.5;
 
     /// <summary>
     /// Periodic effects (sine, square, triangle, sawtooth) at or above this
@@ -610,7 +631,7 @@ public sealed class InputConfig
     /// game's force is for where the rim will be when it arrives. Counters
     /// the loop delay behind the oscillation. 0 = off.
     /// </summary>
-    public double SteerLeadMs { get; set; } = 35;
+    public double SteerLeadMs { get; set; } = 50;
 
     /// <summary>
     /// Steering response for the game: out = sign(x)·|x|^curve, blended
@@ -619,10 +640,10 @@ public sealed class InputConfig
     /// wheel's ~270°) and keeps full lock. Applied after the lead, to the vJoy
     /// axis only; force feedback uses the raw rim position. Range 0.5–4.
     /// </summary>
-    public double SteerCurve { get; set; } = 1.0;
+    public double SteerCurve { get; set; } = 2.0;
 
     /// <summary>Blend of the curve with linear, 0–1 (1 = the full curve).</summary>
-    public double SteerCurveMix { get; set; } = 1.0;
+    public double SteerCurveMix { get; set; } = 0.6;
 
     /// <summary>
     /// A press is passed through at once; a release only once the contact
@@ -816,6 +837,7 @@ public sealed class AppConfig
         Ffb.WheelDamperCount = Math.Clamp(Ffb.WheelDamperCount, 1, 3);
         Ffb.ConsoleSpringCount = Math.Clamp(Ffb.ConsoleSpringCount, 1, 3);
         Ffb.ConsoleBase = Math.Clamp(Ffb.ConsoleBase, 0.0, 1.0);
+        Ffb.ConsoleGainFloor = Math.Clamp(Ffb.ConsoleGainFloor, 0.0, 1.0);
         Ffb.ConsoleGain = Math.Clamp(Ffb.ConsoleGain, 0.0, 20.0);
         Ffb.ConsoleSmoothMs = Math.Clamp(Ffb.ConsoleSmoothMs, 0.0, 5000.0);
         Ffb.ConsoleCentreTrackMs = Math.Clamp(Ffb.ConsoleCentreTrackMs, 0.0, 600000.0);

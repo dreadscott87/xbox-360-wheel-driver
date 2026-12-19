@@ -88,8 +88,13 @@ Forza 2 in Xenia (XamInputSetState logged) never sends a direction: two
 magnitudes growing with cornering, flags 0 (PROTOCOL.md 4.4). So
 `Ffb.Mode = Console` (`Ffb/ConsoleForce.cs`): ks = ConsoleBase + ConsoleGain ×
 LP|τ|, centre 0, sign ignored, as a spring effect at 7 or (`ConsoleSpringSource`
-Autocentre) the wheel's autocentre via device gain `40|n`; no constant force
-by default. Unverified on hardware; `autocentre <0-1>` benches it.
+Autocentre) the wheel's autocentre via device gain `40|n`. **Console is the
+release default** (best on hardware in EVO), with the tested values as
+defaults (README "Tested on"). `ConsoleAutoGain` learns p95 of the load
+(`LoadScale`), per game in `%APPDATA%\WheelBridge\learned.json`
+(`LearnedStore`, game = foreground process at effect load). Source
+`DeviceGain` (springs at full, strength by device gain, floor 0.35) is
+unverified and not the default. `autocentre <0-1>` benches the gain.
 `Ffb.ShiftKick` (gear paddles LB/RB: rumble 200 for 60 ms + a 0.25 force
 pulse for 30 ms) and `Ffb.Impact` (|Δτ| > 0.25 in 30 ms: rumble 255 for 80 ms)
 live in `Ffb/KickEffects.cs`; their rumble edges are urgent in the scheduler.

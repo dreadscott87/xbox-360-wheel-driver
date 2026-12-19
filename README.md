@@ -226,12 +226,12 @@ The settings that matter most:
 | `Ffb.MinForcePercent` | `0` | Raise if small forces do nothing — the motor has stiction to overcome. |
 | `Ffb.OutputMode` | `Bidirectional` | How torque maps onto the output channels. |
 | `Ffb.IdleSpringGain` | `0` | Synthetic centring when no game effect is playing. |
-| `Ffb.WheelDamper` | not set | Not set: 1.0 in Hybrid (it clearly helped on hardware), else 0.3. Raw mode: a damper effect played by the wheel itself, all session (0–1, 0 = off). No loop delay, so it can calm the hands-off oscillation where a PC-side damper cannot. The wheel's damper is weak, so 0.5–1.0 may be needed. Try it on the bench with `WheelBridge damper 0.5`. |
-| `Ffb.WheelDamperCount` | `1` | 1–3 identical on-wheel dampers (indexes 2, 9, 10). If the wheel sums effects, damping adds up beyond one effect's 7F. Feel it with `WheelBridge damper 1 10000 3`. Unverified. |
-| `Ffb.ConsoleSpringCount` | `1` | Console (Effect source): 1–3 copies of the centring spring (7, 11, 12), updated in the same tick; each copy's rate is divided by the count. The run header's `Slots:` line lists what is in use (at most 16). Unverified. |
+| `Ffb.WheelDamper` | not set | Not set: 1.0 in Console and Hybrid (it clearly helped on hardware), 0.3 in Direct. Raw mode: a damper effect played by the wheel itself, all session (0–1). |
+| `Ffb.WheelDamperCount` | `3` | 1–3 identical on-wheel dampers (indexes 2, 9, 10). If the wheel sums effects, damping adds up beyond one effect's 7F. Feel it with `WheelBridge damper 1 10000 3`. Unverified. |
+| `Ffb.ConsoleSpringCount` | `3` | Console (Effect and DeviceGain sources): 1–3 copies of the centring spring (7, 11, 12), updated in the same tick; each copy's rate is divided by the count. The run header's `Slots:` line lists what is in use (at most 16). Unverified. |
 | `Ffb.NativeConditions` | `true` | Raw mode: the game's own spring, damper, inertia and friction effects are played by the wheel instead of being computed on the PC. |
-| `Ffb.WheelFriction` | `0.2` | Raw mode: a friction effect played by the wheel itself, all session, for weight in the rim (0–1, 0 = off). |
-| `Ffb.Mode` | `Direct` | `Direct`: the game's whole force goes through the constant effect. `Hybrid` (raw mode): the game's centring is fitted online and played as a spring on the wheel, with no loop delay; only the rest (cornering load beyond the spring, kerbs, slides) goes through the constant effect. See "Hybrid force feedback" below. |
+| `Ffb.WheelFriction` | `1.0` | Raw mode: a friction effect played by the wheel itself, all session, for weight in the rim (0–1, 0 = off). |
+| `Ffb.Mode` | `Console` | `Console` (the default, raw mode): the game's force sets the strength of a centring spring the wheel plays itself, as the Xbox 360 seems to have done (see "Tested on"). Alternatives: `Direct`, the game's whole signed force through the constant effect (the most detail, but EVO's strong centring loops through the radio delay and wobbles); `Hybrid`, the game's centring fitted online and played as a spring, the rest as constant force (see "Hybrid force feedback" below). On the XInput backend there is no force motor, so neither applies. |
 | `Ffb.HybridStyle` | `Fit` | Hybrid: `Fit` fits the game's centring law online and plays it as a spring on the wheel. `Track` is **experimental and flawed** (see "Hybrid Track" below); don't use it for driving. |
 | `Ffb.SpringCentreSign` | `1` | Hybrid: sign of the on-wheel spring's centre byte against the steering (−1 mirrors it). Measure with `WheelBridge spring 0.3 6000 0.5`. |
 | `Ffb.SpringCentreScale` | `1` | Hybrid: scale of the centre byte (byte = centre × sign × scale × 127). The spring bench command suggests a value. |
@@ -250,11 +250,13 @@ The settings that matter most:
 | `Ffb.HybridResidualHz` | `4` | Hybrid Fit: low-pass on that residual, Hz (0 = off). Careful: at 5 Hz a 4 Hz filter lags 51° (about 28 ms), which adds to the loop delay that causes the bounce. Try 0 (off) or 10+. The old name `HybridResidualFilterHz` is still read. Rumble texture still comes from the unfiltered game force. |
 | `Ffb.HybridWindowMs` | `400` | Hybrid: memory of the centring fit. |
 | `Ffb.HybridFitLagMs` | `30` | Hybrid: the game's force is fitted against the steering this long ago. |
-| `Ffb.Mode` `Console` | | As the Xbox 360 seems to have done (Forza 2 in Xenia sends only magnitudes, never a direction): the game's \|force\| sets the strength of a centring spring the wheel plays itself, centre 0, sign ignored, no constant force. No loop delay, so it cannot wobble; you lose the force's direction (no counter-steer pull). Needs raw effect mode. |
-| `Ffb.ConsoleBase` / `ConsoleGain` / `ConsoleSmoothMs` | `0.15` / `1.5` / `120` | Console: spring strength ks = base + gain × \|force\| smoothed over the given ms, clamped to 0–1. With no game effect it returns to the base over 300 ms. |
-| `Ffb.ConsoleSpringSource` | `Effect` | Console: `Effect` = a spring effect (index 7), coefficient ks × 7F, at most 25 updates/s on a change of 2 counts; `Autocentre` = the wheel's own autocentre (kept on), strength by device gain `40\|n`, at most 10/s. The device gain also scales the on-wheel damper and friction. Neither has been felt on hardware yet; try `WheelBridge autocentre 0`, `0.5` and `1`. |
+| `Ffb.Mode` `Console` | | The game's \|force\| sets the spring's strength, centre 0, sign ignored. No loop delay, so it cannot wobble; you lose the force's direction (no counter-steer pull), which `ConsoleDirectGain` puts a little of back. Needs raw effect mode. |
+| `Ffb.ConsoleBase` / `ConsoleGain` / `ConsoleSmoothMs` | `0` / `2.5` / `300` | Console: ks = base + gain × \|force\| smoothed over the given ms, clamped to 0–1; `ConsoleGain` is used only with `ConsoleAutoGain` off. With no game effect ks returns to the base over 300 ms. |
+| `Ffb.ConsoleAutoGain` | `true` | Console: no per-game tuning. Learns the high end of the game's smoothed \|force\| (about its 95th percentile: fast to rise on a new peak, 5-minute half-life to fall) and maps it to full strength: ks = base + min(1, \|force\| / p95) × (1 − base). Starts from p95 0.5, gain held within 0.8–4. A new effect set from the game (a new car or session) relearns quickly for a minute. Saved per game (the foreground process) in `%APPDATA%\WheelBridge\learned.json`, so the next session starts calibrated. The status line shows `p95 0.42 gain 2.4`. |
+| `Ffb.ConsoleSpringSource` | `Effect` | Console: `Effect` = spring effects (7, 11, 12), coefficient ks × 7F, at most 25 updates/s (divided by the copies) on a change of 2 counts. `DeviceGain` = the same springs at full strength, created once, with ks carried by the device gain `00 00 0B 40\|n` (64 steps, at most 10 changes/s, a 1-step change waits 300 ms): far less radio traffic, but the device gain scales **every** force on the wheel, so the dampers, friction and autocentre get heavier under load too, and never drop below `ConsoleGainFloor` (0.35). `Autocentre` = no spring effect; the wheel's own autocentre at device gain `40\|n`. Whether gain `40` is zero or a minimum is not measured; `DeviceGain` and `Autocentre` are unverified on hardware. Compare the status line's `out …/s`. |
+| `Ffb.ConsoleGainFloor` | `0.35` | Console `DeviceGain`: the lowest device gain used (0–1), so the dampers and friction never fade far at low load. |
 | `Ffb.ConsoleCentreTrackMs` | `0` | Console: a very slow trim of the spring centre toward where the rim sits (time constant, ms, within ±0.25). 0 = centre fixed at 0. |
-| `Ffb.ConsoleDirectGain` | `0` | Console: add this share of the game's signed force, high-passed at 3 Hz, as constant force (kerbs, snaps). |
+| `Ffb.ConsoleDirectGain` | `0.3` | Console: add this share of the game's signed force, high-passed at 3 Hz, as constant force (kerbs, snaps, a hint of direction). Sent only on a change of 2 counts, at most 60/s. |
 | `Ffb.ConsoleRumbleFromLoad` | `true` | Console: the small rumble motor also follows how fast the game's \|force\| changes (up to 0.3), on top of the `RumbleMode` texture. |
 | `Ffb.HybridFadeBelow` | `0.03` | Hybrid: the game's force counts as "about zero" below this (and stops counting above 1.5×). While it is, the fit is held, not updated. |
 | `Ffb.HybridIdleMs` | `1500` | Hybrid Fit: the spring fades only after the force has been about zero this long without a break, or no game effect has played for 250 ms (pits, menus). Braking lulls on a straight keep the spring, its k, centre and load level. |
@@ -265,16 +267,16 @@ The settings that matter most:
 | `Ffb.MaxSlewPerSecond` | `8` | Fastest the output may change, in full scale per second: a full −1 → +1 reversal takes 250 ms, a kerb strike (0.8) 100 ms. 0 = off. |
 | `Ffb.RawForceMode` | `Effect` | Raw mode: `Effect` drives the steering motor (real force feedback); `RumblePacket` sends `RawForcePacket` instead. |
 | `Ffb.WheelDeviceGain` | `127` (`0x7F`) | The wheel's own device gain, sent on connect. Clamped to 64–127. |
-| `Ffb.KeepWheelAutocentre` | `false` | Leave the wheel's built-in centring on while the bridge drives forces. Off by default, because it fights the game. It is always switched back on at exit. |
-| `Ffb.UpdateHz` | `100` | How often torque is computed. Effect mode sends an update only when the value changes, at most every 8 ms. |
-| `Ffb.MaxPacketsPerSecond` | `60` | Raw `run`: cap on OUT packets per second, all kinds together (5–125). A writer thread sends them; the run loop and input reading never wait for a write. Priority: constant force, then the Hybrid spring, then setup/start/stop, then the other condition blocks, then rumble. Updates keep only the latest value, so nothing backs up. |
-| `Ffb.MaxInFlight` | `2` | Raw `run`: at most this many packets the wheel answers (creates, blocks, constant updates, starts) are sent before an ACK. 0 = no limit. If the `--latency` line shows the constant held back (`9-acks` far below `sent`), try 0. |
+| `Ffb.KeepWheelAutocentre` | not set | Leave the wheel's built-in centring on while the bridge drives forces. Not set: on in Console mode (it adds to the centring and tested best), off in Direct and Hybrid, where it fights the game's own spring. Always switched back on at exit. |
+| `Ffb.UpdateHz` | `200` | How often torque is computed. Effect mode sends an update only when the value changes, at most every 8 ms. |
+| `Ffb.MaxPacketsPerSecond` | `125` | Raw `run`: cap on OUT packets per second, all kinds together (5–125). A writer thread sends them; the run loop and input reading never wait for a write. Priority: constant force, then the Hybrid spring, then setup/start/stop, then the other condition blocks, then rumble. Updates keep only the latest value, so nothing backs up. |
+| `Ffb.MaxInFlight` | `0` | Raw `run`: at most this many packets the wheel answers (creates, blocks, constant updates, starts) are sent before an ACK. 0 = no limit. If the `--latency` line shows the constant held back (`9-acks` far below `sent`), try 0. |
 | `Ffb.AckTimeoutMs` | `150` | An unanswered packet stops counting as in flight after this long and is counted lost. |
 | `Ffb.InfiniteConditions` | `true` | Create the damper, friction and game conditions with duration `00` (play until stopped), so they need no periodic restart. `false` = the old finite `FF` with a keepalive. The constant and the Hybrid spring stay finite either way. |
 | `Ffb.ResendIntervalMs` | `250` | Effect mode also re-sends a non-zero magnitude this often even when unchanged. |
 | `Ffb.RumbleMode` | `Auto` | Effect mode: also drive the rumble motors with texture (see below). `Texture` uses only periodic effects and impacts; `Off` keeps them silent. |
-| `Ffb.RumbleTextureThreshold` | `0.03` | `Auto`: dead zone for texture taken from the force signal. Raise if smooth road buzzes, lower if kerbs aren't felt. 0–0.1. |
-| `Ffb.RumbleGain` | `1.0` | Rumble strength, 0–4. |
+| `Ffb.RumbleTextureThreshold` | `0.015` | `Auto`: dead zone for texture taken from the force signal. Raise if smooth road buzzes, lower if kerbs aren't felt. 0–0.1. |
+| `Ffb.RumbleGain` | `2.5` | Rumble strength, 0–4. |
 | `Ffb.RumbleMinFrequencyHz` | `15` | Periodic effects at or above this frequency count as texture. |
 | `Ffb.RumbleHighFrequencyHz` | `40` | Texture at or above this goes to the small motor, below it to the big one. |
 | `Ffb.RumbleImpactMaxMs` | `200` | Constant/ramp effects this short or shorter count as impacts (big motor). 0 = off. |
@@ -290,9 +292,9 @@ The settings that matter most:
 | `Pad.ForwardRumble` | `false` | Pass rumble a game sends to the virtual controller on to the wheel's rumble motors. |
 | `Pad.ToggleChord` / `Pad.ToggleHoldMs` | `true` / `1000` | Hold Back+Start this long to switch the virtual controller on or off. |
 | `Input.ButtonDebounceMs` | `20` | Presses pass at once; a release counts only after the contact stays open this long, so chattering contacts give one press, not a burst. 0 = off. |
-| `Input.SteerLeadMs` | `35` | The steering the game sees is predicted this far ahead (position + speed × lead, the lead at most 0.08 of the range, clamped to full lock), so the game's force is for where the rim will be when it arrives. That cancels much of the loop delay behind the oscillation. 0 = off. |
-| `Input.SteerCurve` | `1.0` | Steering response for the game: sign(x)·\|x\|^curve, full lock kept. 1.5–2 softens the centre, which lowers the loop gain when the game's ratio is quick for the wheel's ~270° (EVO's 840° cars are about 3× quick). Applied after `SteerLeadMs`, to vJoy only; force feedback uses the raw rim. |
-| `Input.SteerCurveMix` | `1.0` | Blend with linear, 0–1: (1−m)·x + m·curved. Centre gain is 1−m, so mix 1 with a curve above 1 leaves almost no response just off centre; 0.5–0.7 keeps some. |
+| `Input.SteerLeadMs` | `50` | The steering the game sees is predicted this far ahead (position + speed × lead, the lead at most 0.08 of the range, clamped to full lock), so the game's force is for where the rim will be when it arrives. That cancels much of the loop delay behind the oscillation. 0 = off. |
+| `Input.SteerCurve` | `2.0` | Steering response for the game: sign(x)·\|x\|^curve, full lock kept. 1.5–2 softens the centre, which lowers the loop gain when the game's ratio is quick for the wheel's ~270° (EVO's 840° cars are about 3× quick). Applied after `SteerLeadMs`, to vJoy only; force feedback uses the raw rim. |
+| `Input.SteerCurveMix` | `0.6` | Blend with linear, 0–1: (1−m)·x + m·curved. Centre gain is 1−m, so mix 1 with a curve above 1 leaves almost no response just off centre; 0.5–0.7 keeps some. |
 | `Ffb.RawForcePacket` | rumble packet | The output packet in `RumblePacket` mode. `discover` writes this. |
 
 **Rumble texture.** The wheel also has two rumble motors. In Effect mode the
@@ -325,6 +327,45 @@ mode). Effect mode always sends a signed torque. For rumble output:
 - **`LeftMotorOnly` / `RightMotorOnly`** — magnitude on one channel only. Use
   this when a single byte carries a signed value.
 - **`BothMotors`** — magnitude on both. Pure rumble feedback.
+
+## Recommended game settings
+
+The wheel turns about **270°** lock to lock. A game set for 900° or 1080°
+moves its steering three to four times further than the rim, which makes the
+car twitchy and raises the gain around the centre, where the force loops
+back through the game.
+
+| Game | Setting | Why |
+| --- | --- | --- |
+| Assetto Corsa EVO | Steering rotation **270°** | Matches the rim, so 1° at the rim is 1° in the car. |
+| | Force feedback **~70%** | The bridge's auto-gain scales the spring to the game's force; 70% leaves headroom so kerbs and slides still stand out. |
+| | Dynamic damping **50** | The wheel plays its own dampers (`WheelDamper`, three copies); the game's on top at 50 keeps the rim settled hands-off without feeling dead. |
+
+Other games: set the rotation to 270° (or the car's own lock if the game
+insists, then lower `Input.SteerCurve` if it feels slow), and start the force
+around 70%.
+
+## Tested on
+
+- **Hardware:** the Xbox 360 Wireless Racing Wheel through the Xbox 360
+  Wireless Gaming Receiver on WinUSB, vJoy 2.2, ViGEmBus, Windows (PC
+  "cortana"), 2026-12.
+- **Assetto Corsa EVO:** Console mode with the defaults above was the best
+  of every mode tried. Direct (the game's signed force streamed as a
+  constant force) went into a 2–5 Hz hands-off wobble: EVO's strong centring
+  arrives through the radio and the game one loop late, and no damper small
+  enough to drive through could stop it. Hybrid (fitting EVO's centring and
+  playing it as an on-wheel spring) helped but toggled under braking and
+  needed tuning per car.
+- **Forza Motorsport 2 in Xenia** (a retail copy, `XamInputSetState`
+  logged, the game showing the wheel with force feedback at 100%): about 30
+  calls a second, the extra `flags` parameter always 0, two motor values
+  that grow with cornering, all zero when stationary, and no direction at
+  all: (large − small) against steering correlated +0.07 over 3350 samples.
+  So the 360 never streamed a signed force to this wheel; the console or
+  wheel turned two magnitudes into a centring force the wheel played itself,
+  with no loop delay. Console mode does the same, which is why it does not
+  wobble. Details: `docs/XENIA-TRACE.md`, `docs/PROTOCOL.md` 4.4.
 
 ## Raw mode
 

@@ -105,7 +105,7 @@ public sealed class EffectForceOutput
         }
         if (config.NativeConditions)
             parts.Add("3-6 game conditions");
-        if (config.Mode is FfbMode.Hybrid or FfbMode.Console)
+        if (config.Mode is FfbMode.Hybrid or FfbMode.Console && SpringCount(config) > 0)
         {
             int n = SpringCount(config);
             var idx = new[] { HybridSpringIndex }.Concat(SpringCopyIndexes.Take(n - 1));
@@ -118,7 +118,9 @@ public sealed class EffectForceOutput
 
     /// <summary>Copies of the spring: Ffb.ConsoleSpringCount in Console mode, else 1.</summary>
     public static int SpringCount(FfbConfig config) =>
-        config.Mode == FfbMode.Console && config.ConsoleSpringSource == ConsoleSpringSource.Effect ? config.ConsoleSpringCount : 1;
+        config.Mode != FfbMode.Console ? 1
+        : config.ConsoleSpringSource == ConsoleSpringSource.Autocentre ? 0
+        : config.ConsoleSpringCount;
 
     /// <summary>Slots the config can have in use at once.</summary>
     public static int SlotsUsed(FfbConfig config) =>
@@ -139,7 +141,7 @@ public sealed class EffectForceOutput
             throw new InvalidOperationException($"This config needs {SlotsUsed(config)} effect slots; the bridge allows {MaxEffectSlots}.");
         _damperCopies = WheelDamperCopyIndexes.Take(Math.Max(config.WheelDamperCount, 1) - 1)
             .Select(i => new ConditionSlot(i, WheelProtocol.EffectTypeDamper)).ToArray();
-        _springCopies = SpringCopyIndexes.Take(SpringCount(config) - 1)
+        _springCopies = SpringCopyIndexes.Take(Math.Max(SpringCount(config), 1) - 1)
             .Select(i => new ConditionSlot(i, WheelProtocol.EffectTypeSpring)).ToArray();
         bool infinite = config.InfiniteConditions;
         _wheelDamper.Finite = _wheelFriction.Finite = !infinite;
@@ -326,7 +328,7 @@ public sealed class EffectForceOutput
         // the reset to land before the effect is created.
         SendSpaced(WheelProtocol.DeviceControl(WheelProtocol.ControlReset), 50);
         SendSpaced(WheelProtocol.DeviceControl(ClampGain(_config.WheelDeviceGain)), 10);
-        SendSpaced(WheelProtocol.DeviceControl(_config.KeepWheelAutocentre
+        SendSpaced(WheelProtocol.DeviceControl(_config.KeepWheelAutocentreInUse
             ? WheelProtocol.ControlAutocentreOn
             : WheelProtocol.ControlAutocentreOff), 10);
         SendSpaced(WheelProtocol.CreateConstant(Index, Duration), 10);

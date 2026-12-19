@@ -172,9 +172,30 @@ public sealed class FfbEngine
 
     private void CreateNewEffect(IntPtr packet)
     {
+        NoteNewEffect();
         if (VJoy.Ffb_h_EffNew(packet, out var type) == VJoy.FfbOk)
             Verbose($"ffb: game created a {type} effect");
     }
+
+    /// <summary>
+    /// A create with no effect loaded starts a new effect set: a new car or
+    /// session, for Console auto-gain. A brief stop of play does not free
+    /// effects, so it does not count.
+    /// </summary>
+    internal void NoteNewEffect()
+    {
+        lock (_gate)
+        {
+            bool any = false;
+            for (int i = 1; i < MaxEffects; i++)
+                if (_effects[i].Allocated) { any = true; break; }
+            if (!any)
+                EffectSetGeneration++;
+        }
+    }
+
+    /// <summary>Counts new effect sets (see <see cref="NoteNewEffect"/>).</summary>
+    public long EffectSetGeneration { get; private set; }
 
     private void SetEffect(IntPtr packet)
     {
@@ -747,6 +768,15 @@ public sealed class FfbEngine
     public byte? ConsoleAutocentreGain
     {
         get { lock (_gate) return ConsoleActive ? _console.AutocentreGain : null; }
+    }
+
+    /// <summary>Console auto-gain's learned scale (read it for the status line).</summary>
+    public LoadScale ConsoleScale => _console.Scale;
+
+    /// <summary>Console auto-gain: start again from <paramref name="p95"/>, learning fast for a minute.</summary>
+    public void ConsoleRelearn(double p95)
+    {
+        lock (_gate) _console.Scale.Relearn(p95);
     }
 
     /// <summary>Console: spring strength now, 0..1.</summary>

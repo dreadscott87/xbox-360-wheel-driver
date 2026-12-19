@@ -248,7 +248,7 @@ Console.WriteLine("Effect force output (raw mode)");
         EffectForceOutput.ClampGain(0) == 0x40 && EffectForceOutput.ClampGain(0x200) == 0x7F, "");
 
     var sent = new List<byte[]>();
-    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0, WheelFriction = 0 });
+    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { Mode = FfbMode.Direct, ResendIntervalMs = 0, WheelDamper = 0, WheelFriction = 0 });
     bool Is(byte[] p, byte[] want) => p.AsSpan().SequenceEqual(want);
     int Count(byte[] want) => sent.Count(p => Is(p, want));
 
@@ -913,7 +913,7 @@ Console.WriteLine("On-wheel condition effects");
 
     // The bridge's wheel damper: created and started with the constant, kept alive, freed at exit.
     var sent = new List<byte[]>();
-    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0.3, WheelFriction = 0 });
+    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { Mode = FfbMode.Direct, ResendIntervalMs = 0, WheelDamper = 0.3, WheelDamperCount = 1, WheelFriction = 0 });
     bool Has(byte[] want) => sent.Any(p => p.AsSpan().SequenceEqual(want));
     int IndexOf(byte[] want) => sent.FindIndex(p => p.AsSpan().SequenceEqual(want));
     fx.Update(0);          // setup (constant)
@@ -1275,11 +1275,11 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
     // 6. The spring and friction on the wheel: indexes 7 and 8.
     var sent = new List<byte[]>();
     bool Has(byte[] want) => sent.Any(p => p.AsSpan().SequenceEqual(want));
-    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0 });
+    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { Mode = FfbMode.Hybrid, ResendIntervalMs = 0, WheelDamper = 0, WheelFriction = 0.2 });
     fx.Update(0);
     fx.Update(0);
     var friction = ConditionBlock.Symmetric(0.2);
-    Check("WheelFriction 0.2 (default): friction created at 8, block, started",
+    Check("WheelFriction 0.2: friction created at 8, block, started",
         Has(WheelProtocol.CreateCondition(8, WheelProtocol.EffectTypeFriction, 0x00)) && Has(WheelProtocol.Condition(8, friction))
         && Has(WheelProtocol.Start(8)), "");
     sent.Clear();
@@ -1301,7 +1301,7 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
     Check("no hybrid packet is on the never-send list",
         WheelProtocol.WhyDangerous(WheelProtocol.Condition(7, block)) is null
         && WheelProtocol.WhyDangerous(WheelProtocol.CreateCondition(7, 0x08)) is null, "");
-    Check("Mode defaults to Direct", new FfbConfig().Mode == FfbMode.Direct, "");
+    Check("Mode defaults to Console (the release default)", new FfbConfig().Mode == FfbMode.Console, "");
     Check("RumbleMode defaults to Auto", new FfbConfig().RumbleMode == RumbleMode.Auto, "");
 }
 
@@ -1313,7 +1313,8 @@ Console.WriteLine("Hybrid Track: a linear spring re-centred to give the game's f
     Near("defaults: base 0.1", cfg.HybridTrackBase, 0.1, 1e-12);
     Near("defaults: load gain 1.2", cfg.HybridTrackLoadGain, 1.2, 1e-12);
     Near("WheelDamper unset: 1.0 in Track", cfg.WheelDamperInUse, 1.0, 1e-12);
-    Near("WheelDamper unset: 0.3 in Direct", new FfbConfig().WheelDamperInUse, 0.3, 1e-12);
+    Near("WheelDamper unset: 0.3 in Direct", new FfbConfig { Mode = FfbMode.Direct }.WheelDamperInUse, 0.3, 1e-12);
+    Near("WheelDamper unset: 1.0 in Console", new FfbConfig().WheelDamperInUse, 1.0, 1e-12);
     Near("WheelDamper unset: 1.0 in Fit too", new FfbConfig { Mode = FfbMode.Hybrid, HybridStyle = HybridStyle.Fit }.WheelDamperInUse, 1.0, 1e-12);
     Near("WheelDamper set: as set", new FfbConfig { Mode = FfbMode.Hybrid, WheelDamper = 0.5 }.WheelDamperInUse, 0.5, 1e-12);
 
@@ -1520,7 +1521,7 @@ Console.WriteLine("Latency probe");
 Console.WriteLine();
 Console.WriteLine("Steering lead (Input.SteerLeadMs): prediction against the loop delay");
 {
-    Check("SteerLeadMs defaults to 35", new InputConfig().SteerLeadMs == 35, "");
+    Check("SteerLeadMs defaults to 50", new InputConfig().SteerLeadMs == 50, "");
     var off = new SteeringPredictor(0);
     Near("lead 0: position passes through", off.Update(0.3, 0, true), 0.3, 1e-12);
 
@@ -1694,7 +1695,7 @@ Console.WriteLine("Steering curve (Input.SteerCurve, vJoy only)");
     Near("curve 2, mix 1: 0.5 -> 0.25", SteeringCurve.Apply(0.5, 2, 1), 0.25, 1e-12);
     Near("curve 2, mix 0.5: 0.5 -> 0.375", SteeringCurve.Apply(0.5, 2, 0.5), 0.375, 1e-12);
     Near("centre gain: curve 2, mix 0.5 = 0.5", SteeringCurve.CentreGain(2, 0.5), 0.5, 1e-12);
-    Check("defaults: linear", new InputConfig().SteerCurve == 1.0 && new InputConfig().SteerCurveMix == 1.0, "");
+    Check("defaults: curve 2, mix 0.6 (release)", new InputConfig().SteerCurve == 2.0 && new InputConfig().SteerCurveMix == 0.6, "");
 }
 
 Console.WriteLine();
@@ -1734,10 +1735,18 @@ Console.WriteLine("Pad rumble log and summary (Xenia capture)");
 Console.WriteLine();
 Console.WriteLine("Console mode: the game's |force| sets the spring strength");
 {
-    var cc = new FfbConfig { Mode = FfbMode.Console };
-    Near("defaults: base 0.15", cc.ConsoleBase, 0.15, 1e-12);
-    Check("defaults: gain 1.5, smoothing 120 ms, source Effect, no direct force",
-        cc.ConsoleGain == 1.5 && cc.ConsoleSmoothMs == 120 && cc.ConsoleSpringSource == ConsoleSpringSource.Effect && cc.ConsoleDirectGain == 0, "");
+    var d = new FfbConfig();
+    Check("release defaults: Console, base 0, gain 2.5, 300 ms, Effect x3, direct 0.3, auto-gain, autocentre kept",
+        d.Mode == FfbMode.Console && d.ConsoleBase == 0 && d.ConsoleGain == 2.5 && d.ConsoleSmoothMs == 300
+        && d.ConsoleSpringSource == ConsoleSpringSource.Effect && d.ConsoleSpringCount == 3 && d.ConsoleDirectGain == 0.3
+        && d.ConsoleAutoGain && d.KeepWheelAutocentreInUse && d.WheelDamperCount == 3 && d.WheelDamperInUse == 1.0 && d.WheelFriction == 1.0
+        && d.RumbleGain == 2.5 && d.RumbleTextureThreshold == 0.015 && d.RumbleFloorPercent == 40
+        && d.MaxPacketsPerSecond == 125 && d.MaxInFlight == 0 && d.UpdateHz == 200 && d.ShiftKick && d.Impact, "");
+    Check("autocentre not kept in Direct unless set", !new FfbConfig { Mode = FfbMode.Direct }.KeepWheelAutocentreInUse
+        && new FfbConfig { Mode = FfbMode.Direct, KeepWheelAutocentre = true }.KeepWheelAutocentreInUse, "");
+    // The manual law, with the earlier defaults, for the tests below.
+    var cc = new FfbConfig { Mode = FfbMode.Console, ConsoleBase = 0.15, ConsoleGain = 1.5, ConsoleSmoothMs = 120,
+        ConsoleDirectGain = 0, ConsoleAutoGain = false, ConsoleSpringCount = 1 };
     Near("stiffness: no force = base", ConsoleForce.Stiffness(0, cc), 0.15, 1e-12);
     Near("stiffness: 0.3 -> 0.15 + 0.45", ConsoleForce.Stiffness(0.3, cc), 0.60, 1e-12);
     Near("stiffness: clamped at 1", ConsoleForce.Stiffness(0.9, cc), 1.0, 1e-12);
@@ -1794,7 +1803,7 @@ Console.WriteLine("Console mode: the game's |force| sets the spring strength");
     Check("autocentre source keeps the wheel's autocentre on", new Func<bool>(() =>
     {
         var a = new AppConfig(); a.Ffb.Mode = FfbMode.Console; a.Ffb.ConsoleSpringSource = ConsoleSpringSource.Autocentre; a.Validate();
-        return a.Ffb.KeepWheelAutocentre;
+        return a.Ffb.KeepWheelAutocentreInUse;
     })(), "");
 
     // Menus: back to the base over 300 ms.
@@ -1925,6 +1934,107 @@ Console.WriteLine("Shift kick and impact bursts");
     sch.Enqueue(WheelProtocol.Rumble(200, 200), urgent: true);
     sch.Enqueue(WheelProtocol.Rumble(30, 30));
     Check("a newer level replacing a queued kick stays first", sch.Next(20) is { } r && r[5] == 30 && sch.Merged >= 1, "");
+}
+
+Console.WriteLine();
+Console.WriteLine("Console auto-gain, DeviceGain source, quieter constant");
+{
+    var ls = new LoadScale();
+    Near("prior p95 0.5 = gain 2", ls.Gain, 2.0, 1e-12);
+    Near("ks = load / p95 with base 0", ls.Stiffness(0.25, 0), 0.5, 1e-12);
+    Near("ks with base 0.2: 0.2 + 0.5 x 0.8", ls.Stiffness(0.25, 0.2), 0.6, 1e-12);
+    Near("ks saturates at 1 above p95", ls.Stiffness(0.9, 0), 1.0, 1e-12);
+
+    // A game whose corners load 0.3: p95 comes down to it, slowly.
+    var game = new LoadScale();
+    for (int i = 0; i < 100 * 600; i++) game.Update(0.3 * Math.Abs(Math.Sin(i * 0.01 * 0.5)), 0.01);   // 10 min of driving
+    Check("10 min of 0..0.3 loads: p95 settles toward 0.3 (gain ~3)", game.P95 < 0.36 && game.P95 > 0.25, $"p95 {game.P95:0.000}");
+    double before = game.P95;
+    for (int i = 0; i < 100; i++) game.Update(0.9, 0.01);   // a 1 s peak
+    Check("a new peak raises it fast (fast attack)", game.P95 > before + 0.25, $"{before:0.00} -> {game.P95:0.00}");
+    double peak = game.P95;
+    for (int i = 0; i < 100 * 60; i++) game.Update(0.1, 0.01);   // a quiet minute
+    Check("and it falls slowly (5 min half-life)", game.P95 > peak * 0.8, $"{peak:0.00} -> {game.P95:0.00}");
+    var clamp = new LoadScale();
+    for (int i = 0; i < 100000; i++) clamp.Update(0.01, 0.01);
+    Check("gain clamped at 4", clamp.Gain <= 4.0 + 1e-9, $"{clamp.Gain:0.00}");
+    for (int i = 0; i < 1000; i++) clamp.Update(5, 0.01);
+    Check("gain clamped at 0.8", clamp.Gain >= 0.8 - 1e-9, $"{clamp.Gain:0.00}");
+    var re = new LoadScale();
+    re.Relearn(1.0);
+    Check("relearn starts from the stored value", re.P95 == 1.0 && re.Relearning, "");
+    for (int i = 0; i < 100 * 40; i++) re.Update(0.3, 0.01);
+    Check("relearning: falls fast at first (20 s half-life)", re.P95 < 0.6, $"{re.P95:0.00}");
+
+    // Console with auto-gain: sign-independent, saturating at the learned p95.
+    var auto = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleBase = 0, ConsoleSmoothMs = 0 });
+    auto.Update(0.25, 0, true, 0.01, 0);
+    Near("auto: |tau| 0.25 with p95 0.5 -> ks 0.5", auto.Ks, 0.5, 0.01);
+    var autoNeg = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleBase = 0, ConsoleSmoothMs = 0 });
+    autoNeg.Update(-0.25, 0, true, 0.01, 0);
+    Near("auto: sign ignored", autoNeg.Ks, auto.Ks, 1e-12);
+    Check("status text with p95 and gain", ConsoleForce.StatusText(0.62, ConsoleSpringSource.Effect, new LoadScale(0.42)) == "cons ks 0.62 src effect p95 0.42 gain 2.4 | ",
+        ConsoleForce.StatusText(0.62, ConsoleSpringSource.Effect, new LoadScale(0.42)));
+
+    // New effect set: a create with nothing loaded counts, one with effects loaded does not.
+    var eng = new FfbEngine(new FfbConfig());
+    eng.NoteNewEffect();
+    Check("first create: a new effect set", eng.EffectSetGeneration == 1, $"{eng.EffectSetGeneration}");
+
+    // Learned store: per game, survives a reload, broken file starts empty.
+    string dir = Path.Combine(Path.GetTempPath(), "wb-learned-" + Guid.NewGuid().ToString("N"));
+    string file = Path.Combine(dir, "learned.json");
+    var store = LearnedStore.Load(file);
+    Check("empty store: nothing for a game", store.Get("AC2-Win64-Shipping") is null, "");
+    store.Set("AC2-Win64-Shipping", 0.42);
+    Check("saves", store.TrySave() is null && File.Exists(file), "");
+    var again = LearnedStore.Load(file);
+    Near("reloaded value, case-insensitive name", again.Get("ac2-win64-shipping") ?? -1, 0.42, 1e-9);
+    File.WriteAllText(file, "{ not json");
+    Check("a broken file loads empty", LearnedStore.Load(file).Get("AC2-Win64-Shipping") is null, "");
+    try { Directory.Delete(dir, true); } catch { }
+
+    // DeviceGain: springs at full, strength through the device gain, floor 0.35, hysteresis, 10/s.
+    var dg = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleSpringSource = ConsoleSpringSource.DeviceGain, ConsoleAutoGain = false,
+        ConsoleBase = 0, ConsoleGain = 2.5, ConsoleSmoothMs = 0 });
+    dg.Update(0, 0, true, 0.01, 0);
+    Check("device gain: the spring is at full coefficient", dg.Spring is { } fs && fs.RightCoeff == 127 && fs.Center == 0, $"{dg.Spring}");
+    Check("device gain: floor 0.35 with no load (0x40 | 22)", dg.AutocentreGain == ConsoleForce.AutocentreByte(0.35), $"{dg.AutocentreGain:X2}");
+    int changes = 0; byte? lastG = dg.AutocentreGain; double lastMs = 0, minGap = double.PositiveInfinity;
+    var springBefore = dg.Spring;
+    for (int i = 1; i < 2000; i++)
+    {
+        double ms = i * 5.0;
+        dg.Update(0.4 * Math.Abs(Math.Sin(ms / 400.0)) + 0.002 * Math.Sin(ms), 0, true, 0.005, ms);
+        if (dg.AutocentreGain != lastG) { changes++; minGap = Math.Min(minGap, ms - lastMs); lastMs = ms; lastG = dg.AutocentreGain; }
+    }
+    Check("device gain: at most 10 changes a second", minGap >= 100 - 1e-9, $"min gap {minGap:0} ms, {changes} changes");
+    Check("device gain: the spring block never changes (created once)", dg.Spring == springBefore, "");
+    Check("device gain: spring copies x3 like Effect", EffectForceOutput.SpringCount(new FfbConfig { ConsoleSpringSource = ConsoleSpringSource.DeviceGain }) == 3, "");
+    var hy = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleSpringSource = ConsoleSpringSource.DeviceGain, ConsoleAutoGain = false,
+        ConsoleBase = 0, ConsoleGain = 1, ConsoleSmoothMs = 0, ConsoleGainFloor = 0 });
+    hy.Update(0.5, 0, true, 0.01, 0);
+    byte g0 = hy.AutocentreGain!.Value;
+    hy.Update(0.5 + 1.2 / 63, 0, true, 0.01, 200);   // one step up
+    Check("device gain hysteresis: a 1-step change waits", hy.AutocentreGain == g0, $"{hy.AutocentreGain:X2} vs {g0:X2}");
+    hy.Update(0.5 + 1.2 / 63, 0, true, 0.01, 600);
+    Check("... and goes once it has stood 300 ms", hy.AutocentreGain == g0 + 1, $"{hy.AutocentreGain:X2}");
+
+    // Constant detail: only on a 2-count change, at most 60/s.
+    var dc = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleDirectGain = 1.0 });
+    int outChanges = 0; double lastOut = 0, minOutGap = double.PositiveInfinity, lastOutMs = double.NegativeInfinity;
+    for (int i = 0; i < 2000; i++)
+    {
+        double ms = i * 2.0;
+        double o = dc.Update(0.5 * Math.Sin(ms / 20.0), 0, true, 0.002, ms);
+        if (o != lastOut)
+        {
+            if (Math.Abs(o - lastOut) * 127 < 2 - 1e-9 && o != 0) outChanges = -9999;
+            outChanges++; minOutGap = Math.Min(minOutGap, ms - lastOutMs); lastOutMs = ms; lastOut = o;
+        }
+    }
+    Check("direct detail: changes of 2 counts or more", outChanges > 0, $"{outChanges}");
+    Check("direct detail: at most 60 a second", minOutGap >= 1000.0 / 60 - 1e-9, $"{minOutGap:0.0} ms");
 }
 
 Console.WriteLine();

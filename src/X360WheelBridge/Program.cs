@@ -383,7 +383,7 @@ int RunBridge()
             if (backend is RawBackend { EffectOutput: not null })
                 Console.WriteLine($"Force:  wheel force feedback motor (constant-force effect), device gain " +
                                   $"0x{config.Ffb.WheelDeviceGain:X2}, wheel autocentre " +
-                                  $"{(config.Ffb.KeepWheelAutocentre ? "kept on" : "off while bridging")}, " +
+                                  $"{(config.Ffb.KeepWheelAutocentreInUse ? "kept on" : "off while bridging")}, " +
                                   $"rumble {(config.Ffb.RumbleMode == RumbleMode.Off ? "off" : $"{config.Ffb.RumbleMode} x{config.Ffb.RumbleGain:0.##}")}");
             else if (backend is RawBackend raw)
                 Console.WriteLine($"Force:  rumble packet {raw.ForcePacketDescription}  mode {config.Ffb.OutputMode} (vibration only)");

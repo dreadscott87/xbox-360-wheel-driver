@@ -276,6 +276,12 @@ wheel (−127…127, + = right).
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
   shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
   and report whether it still bounces.
+- **release defaults** (delete `config.json` or run `init` first): EVO at
+  270°, FFB 70%, dynamic damping 50. Does it feel as good as the tuned
+  config with no settings? Watch `p95 … gain …` settle over a few laps and
+  check `learned.json` appears. Then `"ConsoleSpringSource": "DeviceGain"`:
+  compare the status line's `out …/s` and the feel (heavier dampers in
+  corners is expected); if it is as good, it can become the default.
 - **shift kick and kerbs**: shift up and down with the paddles: a short
   jolt each time? Too much: `ShiftKickForce` 0.1 or 0 (rumble only), or
   lower `ShiftKickRumble`. Ride a kerb: a burst? If it fires on ordinary

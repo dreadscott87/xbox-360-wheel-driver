@@ -125,16 +125,24 @@ public sealed class BridgeRunner : IDisposable
         _engine.NativeConditionsActive = _wheelEffects is not null && config.Ffb.NativeConditions;
         _engine.HybridActive = _wheelEffects is not null && config.Ffb.Mode == FfbMode.Hybrid;
         _engine.ConsoleActive = _wheelEffects is not null && config.Ffb.Mode == FfbMode.Console;
+        if (_engine.ConsoleActive && config.Ffb.ConsoleAutoGain)
+            _learned = LearnedStore.Load(LearnedStore.DefaultPath);
         if (_wheelEffects is not null && (config.Ffb.ShiftKick || config.Ffb.Impact))
             _kicks = new KickEffects(config.Ffb, KickEffects.GearMask(config.Ffb));
         _engine.HybridTrackUpdateHz = config.Ffb.HybridTrackUpdateHz;
         ModeDescription = config.Ffb.Mode == FfbMode.Console
             ? _engine.ConsoleActive
                 ? $"Console: the game's |force| sets a centring spring's strength, centre 0, sign ignored " +
-                  $"(ks = {config.Ffb.ConsoleBase:0.00} + {config.Ffb.ConsoleGain:0.00} x |force| over {config.Ffb.ConsoleSmoothMs:0} ms, " +
-                  (config.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect
-                      ? $"spring effect {EffectForceOutput.HybridSpringIndex}"
-                      : "the wheel's autocentre via device gain 40|n") +
+                  (config.Ffb.ConsoleAutoGain
+                      ? $"(ks = {config.Ffb.ConsoleBase:0.00} + |force| / learned p95, over {config.Ffb.ConsoleSmoothMs:0} ms, "
+                      : $"(ks = {config.Ffb.ConsoleBase:0.00} + {config.Ffb.ConsoleGain:0.00} x |force| over {config.Ffb.ConsoleSmoothMs:0} ms, ") +
+                  (config.Ffb.ConsoleSpringSource switch
+                  {
+                      ConsoleSpringSource.Effect => $"spring effect x{config.Ffb.ConsoleSpringCount}, updated with the strength",
+                      ConsoleSpringSource.DeviceGain => $"spring effect x{config.Ffb.ConsoleSpringCount} at full, strength by device gain 40|n " +
+                                                        $"(floor {config.Ffb.ConsoleGainFloor:0.00}; scales the dampers and friction too)",
+                      _ => "the wheel's autocentre via device gain 40|n",
+                  }) +
                   (config.Ffb.ConsoleDirectGain > 0 ? $"); constant x{config.Ffb.ConsoleDirectGain:0.00} of the force above 3 Hz" : "); no constant force")
                 : "Console needs raw effect mode (Backend Raw, RawForceMode Effect); running Direct"
             : config.Ffb.Mode == FfbMode.Direct
@@ -259,10 +267,11 @@ public sealed class BridgeRunner : IDisposable
                     }
                     if (_engine.ConsoleActive && _wheelEffects is not null)
                     {
-                        if (_config.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect)
+                        if (_config.Ffb.ConsoleSpringSource != ConsoleSpringSource.Autocentre)
                             _wheelEffects.SetHybridSpring(_engine.ConsoleSpring);
-                        else
+                        if (_config.Ffb.ConsoleSpringSource != ConsoleSpringSource.Effect)
                             SendAutocentreGain(_engine.ConsoleAutocentreGain);
+                        WatchLearning(nowMs);
                     }
                     if (_engine.HybridActive && _wheelEffects is not null)
                     {
@@ -591,7 +600,9 @@ public sealed class BridgeRunner : IDisposable
                             (_rumbleTexture ? $"rmb {raw.LastRumble.Small,3}/{raw.LastRumble.Big,3} " : "")
                           : "") +
                       (_engine.HybridActive ? HybridStatusText(_engine.Hybrid) : "") +
-                      (_engine.ConsoleActive ? ConsoleForce.StatusText(_engine.ConsoleKs, _config.Ffb.ConsoleSpringSource) : "") +
+                      (_engine.ConsoleActive ? ConsoleForce.StatusText(_engine.ConsoleKs, _config.Ffb.ConsoleSpringSource,
+                          _config.Ffb.ConsoleAutoGain ? _engine.ConsoleScale : null) : "") +
+                      (_backend is RawBackend counted ? $"out {counted.PacketsPerSecond(LatencyProbe.NowMs),3:0}/s " : "") +
                       $"fx {status.ActiveEffects}/{status.AllocatedEffects} " +
                       $"upd {_engine.ParameterReportsPerSecond,3:0}/s " +
                       (_pad is null ? "" : _padEnabled ? "pad on " : "pad off ") +
@@ -599,6 +610,50 @@ public sealed class BridgeRunner : IDisposable
     }
 
     private long _rejectionsSeen;
+
+    // Ffb.ConsoleAutoGain: per game, stored in learned.json.
+    private readonly LearnedStore? _learned;
+    private long _effectSetSeen = -1;
+    private string? _game;
+    private double _nextLearnSaveMs;
+
+    /// <summary>
+    /// A new effect set from the game (a new car or session), or effects
+    /// already loaded when the bridge started: find the game and start from
+    /// what was learned for it. Saves the estimate once a minute.
+    /// </summary>
+    private void WatchLearning(double nowMs)
+    {
+        if (_learned is null || !_config.Ffb.ConsoleAutoGain)
+            return;
+        long generation = _engine.EffectSetGeneration;
+        bool loaded = _engine.Status.AllocatedEffects > 0;
+        if (generation != _effectSetSeen && (generation > 0 || loaded))
+        {
+            _effectSetSeen = generation;
+            SaveLearned();
+            _game = ForegroundProcess.GameName();
+            double p95 = _learned.Get(_game) ?? LoadScale.Prior;
+            _engine.ConsoleRelearn(p95);
+            Out.Line($"  Console auto-gain: {_game}, starting from p95 {p95:0.00} " +
+                     $"({(_learned.Get(_game) is null ? "the prior" : "learned before")}); relearning for a minute.");
+        }
+        if (nowMs >= _nextLearnSaveMs)
+        {
+            _nextLearnSaveMs = nowMs + 60_000;
+            SaveLearned();
+        }
+    }
+
+    private void SaveLearned()
+    {
+        if (_learned is null || _game is null)
+            return;
+        _learned.Set(_game, _engine.ConsoleScale.P95);
+        string? error = _learned.TrySave();
+        if (error is not null)
+            Out.Line($"  Could not save {_learned.Path}: {error}");
+    }
     private readonly KickEffects? _kicks;
     private byte? _autocentreSent;
     private long _autocentreSetups = -1;
@@ -721,6 +776,7 @@ public sealed class BridgeRunner : IDisposable
             try { _pad.Submit(PadReport.Neutral); } catch { }
         }
         _padRumbleLog?.Dispose();
+        SaveLearned();
         _ffbBridge.Dispose();
     }
 

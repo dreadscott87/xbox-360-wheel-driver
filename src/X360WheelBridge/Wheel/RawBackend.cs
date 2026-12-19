@@ -733,8 +733,30 @@ public sealed class RawBackend : IWheelBackend
     /// it ignores, so a repeat of the last effect packet goes out with that bit
     /// flipped. Rumble (report type 00) is never flipped and is not compared. <see cref="LastSent"/> holds what went out.
     /// </summary>
+    private long _packetsWritten, _rateCount;
+    private double _rateMs = double.NaN, _rate;
+
+    /// <summary>OUT packets per second, measured over the last second or so (status line).</summary>
+    public double PacketsPerSecond(double nowMs)
+    {
+        long count = Interlocked.Read(ref _packetsWritten);
+        if (double.IsNaN(_rateMs))
+        {
+            _rateMs = nowMs;
+            _rateCount = count;
+        }
+        else if (nowMs - _rateMs >= 1000)
+        {
+            _rate = (count - _rateCount) * 1000.0 / (nowMs - _rateMs);
+            _rateMs = nowMs;
+            _rateCount = count;
+        }
+        return _rate;
+    }
+
     private void Write(ReadOnlySpan<byte> packet)
     {
+        Interlocked.Increment(ref _packetsWritten);
         var buffer = packet.ToArray();
         lock (_writeGate)
         {
