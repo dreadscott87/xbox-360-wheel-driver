@@ -276,6 +276,14 @@ wheel (−127…127, + = right).
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
   shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
   and report whether it still bounces.
+- **output budget** (`run --latency`, Fit, `UpdateHz` 40): send the `out/s`
+  lines with `Ffb.MaxPacketsPerSecond` 60, then 40 and 90, and with
+  `Ffb.MaxInFlight` 2, then 0. Watch `in-interval` (it should stay near 8 ms)
+  and `out->ack`. The `9-acks a/b sent` pair settles whether a bare `08 01 MM`
+  is answered: if `a` stays well below `b` while constants go out, it is not,
+  and `MaxInFlight` 2 holds the constant back (use 0). Also check that the
+  damper still plays after a minute (duration `00`); if it fades, set
+  `"InfiniteConditions": false` and report it.
 - Spring bench, 2026-12-19 **[hw]**: centre 0 snapped to the centre (OK),
   and centre +0.5 settled at +0.516 (sign right, scale about 1.03).
 - **spring centre sign and scale, before any more Hybrid.** Track once

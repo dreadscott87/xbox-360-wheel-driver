@@ -256,6 +256,10 @@ The settings that matter most:
 | `Ffb.WheelDeviceGain` | `127` (`0x7F`) | The wheel's own device gain, sent on connect. Clamped to 64–127. |
 | `Ffb.KeepWheelAutocentre` | `false` | Leave the wheel's built-in centring on while the bridge drives forces. Off by default, because it fights the game. It is always switched back on at exit. |
 | `Ffb.UpdateHz` | `100` | How often torque is computed. Effect mode sends an update only when the value changes, at most every 8 ms. |
+| `Ffb.MaxPacketsPerSecond` | `60` | Raw `run`: cap on OUT packets per second, all kinds together (5–125). A writer thread sends them; the run loop and input reading never wait for a write. Priority: constant force, then the Hybrid spring, then setup/start/stop, then the other condition blocks, then rumble. Updates keep only the latest value, so nothing backs up. |
+| `Ffb.MaxInFlight` | `2` | Raw `run`: at most this many packets the wheel answers (creates, blocks, constant updates, starts) are sent before an ACK. 0 = no limit. If the `--latency` line shows the constant held back (`9-acks` far below `sent`), try 0. |
+| `Ffb.AckTimeoutMs` | `150` | An unanswered packet stops counting as in flight after this long and is counted lost. |
+| `Ffb.InfiniteConditions` | `true` | Create the damper, friction and game conditions with duration `00` (play until stopped), so they need no periodic restart. `false` = the old finite `FF` with a keepalive. The constant and the Hybrid spring stay finite either way. |
 | `Ffb.ResendIntervalMs` | `250` | Effect mode also re-sends a non-zero magnitude this often even when unchanged. |
 | `Ffb.RumbleMode` | `Auto` | Effect mode: also drive the rumble motors with texture (see below). `Texture` uses only periodic effects and impacts; `Off` keeps them silent. |
 | `Ffb.RumbleTextureThreshold` | `0.03` | `Auto`: dead zone for texture taken from the force signal. Raise if smooth road buzzes, lower if kerbs aren't felt. 0–0.1. |
@@ -529,7 +533,10 @@ the median and 95th percentile of these stages, in ms:
   on the wire.
 - `out->ack`: an effect packet, to the wheel's ACK (the radio round trip).
 - `in-interval`: the time between input reports.
-- `write`: how long a USB write blocks.
+- `write`: how long a USB write blocks the writer thread.
+- `out/s`: packets sent per second by kind, the queue depth, how many updates
+  were merged into a newer value, packets in flight, and ACKs received against
+  packets sent per ACK class (`9` = create/block/constant, `A` = start/stop).
 - `loop`: steering change to game force change, from a 10 s
   cross-correlation. This includes the game but not the radio.
 
@@ -542,7 +549,7 @@ Delays in the bridge's own path, from the code:
 | At most one `08 01` every 8 ms | up to 8 ms, only when the force changes faster than that |
 | `Ffb.MaxSlewPerSecond` 8 | none for small, slow changes. A ±0.6 swing at 2 Hz needs 7.5/s, right at the limit; at 5 Hz it needs 20+/s, so the force becomes a late triangle wave. Try 0 (off) or 30 |
 | Hybrid Fit residual low-pass (`HybridResidualHz` 4) | 27° (about 38 ms) at 2 Hz, 51° (about 28 ms) at 5 Hz. Try 0 or 10+ |
-| Writes | none: synchronous, with no queue and no wait for ACKs. Rumble packets share the pipe, adding one write time each |
+| Writes | each one holds the 125 Hz pipe for about 8 ms (measured). They run on their own thread under `Ffb.MaxPacketsPerSecond` and `Ffb.MaxInFlight`, keeping only the latest value, so a backlog can no longer build up |
 
 **The wheel swings from lock to lock on a straight.** The game's centring
 force is strong and the wheel has no damping of its own, so each correction

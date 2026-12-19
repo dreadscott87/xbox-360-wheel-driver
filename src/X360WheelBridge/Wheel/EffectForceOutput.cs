@@ -49,9 +49,11 @@ public sealed class EffectForceOutput
 
     private sealed class ConditionSlot
     {
-        public ConditionSlot(byte index, byte type) { Index = index; Type = type; }
+        public ConditionSlot(byte index, byte type, bool finite = true) { Index = index; Type = type; Finite = finite; }
         public readonly byte Index;
         public readonly byte Type;
+        /// <summary>Duration FF and a stop + start every 2 s; else duration 00 (until stopped), no refresh.</summary>
+        public bool Finite;
         public ConditionBlock? Desired;
         public ConditionBlock? Sent;
         public bool Created;
@@ -77,6 +79,16 @@ public sealed class EffectForceOutput
     {
         _send = send;
         _config = config;
+        // Ffb.InfiniteConditions: the damper, the friction and the game's own
+        // conditions play until stopped (duration 00, [x360tw]), so they need
+        // no 2 s refresh on the radio. They only resist motion (a game
+        // spring pulls to its centre), so one left running by a crash is
+        // harmless. The constant and the hybrid spring (whose centre can be
+        // off to one side) stay finite with the refresh.
+        bool infinite = config.InfiniteConditions;
+        _wheelDamper.Finite = _wheelFriction.Finite = !infinite;
+        foreach (var slot in _native)
+            slot.Finite = !infinite;
         if (config.WheelDamperInUse > 0)
             _wheelDamper.Desired = ConditionBlock.Symmetric(config.WheelDamperInUse);
         if (config.WheelFriction > 0)
@@ -205,7 +217,7 @@ public sealed class EffectForceOutput
 
         if (!slot.Created)
         {
-            _send(WheelProtocol.CreateCondition(slot.Index, slot.Type, Duration));
+            _send(WheelProtocol.CreateCondition(slot.Index, slot.Type, slot.Finite ? Duration : (byte)0x00));
             slot.Created = true;
             slot.Sent = null;
         }
@@ -221,7 +233,7 @@ public sealed class EffectForceOutput
             slot.Playing = true;
             slot.LastStartMs = now;
         }
-        else if (now - slot.LastStartMs >= KeepaliveMs)
+        else if (slot.Finite && now - slot.LastStartMs >= KeepaliveMs)
         {
             _send(WheelProtocol.Stop(slot.Index));
             _send(WheelProtocol.Start(slot.Index));
@@ -267,8 +279,15 @@ public sealed class EffectForceOutput
     private void SendSpaced(byte[] packet, int gapMs)
     {
         _send(packet);
-        Thread.Sleep(gapMs);
+        if (!SenderSpaces)
+            Thread.Sleep(gapMs);
     }
+
+    /// <summary>
+    /// The sender queues and spaces packets itself (RawBackend's output
+    /// scheduler, in run), so setup does not sleep on the caller's thread.
+    /// </summary>
+    public bool SenderSpaces { get; set; }
 
     /// <summary>Zero force immediately, keeping the effect.</summary>
     public void Zero()

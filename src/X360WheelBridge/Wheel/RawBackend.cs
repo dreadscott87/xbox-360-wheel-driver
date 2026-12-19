@@ -401,6 +401,8 @@ public sealed class RawBackend : IWheelBackend
                 _hasReport = false;
                 _stall.OnDisconnect(stallNow);
                 _effect?.Invalidate();   // the wheel forgets its effects when it drops
+                lock (_schedulerGate)
+                    _scheduler?.Clear(); // nothing queued is wanted by a wheel that has gone
                 _rumbleSmall = _rumbleBig = 0;   // ...and its rumble
             }
         }
@@ -417,9 +419,21 @@ public sealed class RawBackend : IWheelBackend
             // (S = 8, memory full, cannot follow our own create: setup resets
             // the effect memory first. AS replies to 0B use bit 8 as a
             // sequence toggle, not an error.)
-            if (Latency is { } ackProbe && d.Length >= 4 && d[0] == 0 && d[1] == 0 && d[2] == 0
-                && ((d[3] >> 4) == 0x9 || (d[3] >> 4) == 0xA))
-                ackProbe.OnAck(Diagnostics.LatencyProbe.NowMs);
+            if (d.Length >= 4 && d[0] == 0 && d[1] == 0 && d[2] == 0 && ((d[3] >> 4) == 0x9 || (d[3] >> 4) == 0xA))
+            {
+                double ackMs = Diagnostics.LatencyProbe.NowMs;
+                if (_scheduler is not null)
+                {
+                    double rtt;
+                    lock (_schedulerGate)
+                        rtt = _scheduler?.OnAck(d[3] >> 4, ackMs) ?? double.NaN;
+                    Latency?.AckRoundTrip.Add(rtt);
+                }
+                else
+                {
+                    Latency?.OnAck(ackMs);
+                }
+            }
             if (d.Length >= 5 && d[0] == 0 && d[1] == 0 && d[2] == 0 && (d[3] >> 4) == 0x9
                 && ((d[3] & 0x0F) == 0x4 || (d[3] & 0x0F) == 0x5))
                 _effect?.OnRejected();
@@ -498,6 +512,73 @@ public sealed class RawBackend : IWheelBackend
     public double LatestArrivalMs
     {
         get { lock (_stateGate) return _latestArrivalMs; }
+    }
+
+    // ---- Output scheduling (run) --------------------------------------------
+
+    private OutputScheduler? _scheduler;
+    private Thread? _writer;
+    private volatile bool _writerRunning;
+    private readonly AutoResetEvent _wake = new(false);
+    private readonly object _schedulerGate = new();
+
+    /// <summary>
+    /// run: OUT packets go through an <see cref="OutputScheduler"/> on a
+    /// writer thread of their own (budget, latest value only, priority, ACKs
+    /// in flight), so a write (~8 ms on the receiver's interrupt endpoint)
+    /// never holds up the run loop, and the radio is not flooded. The bench
+    /// commands keep writing directly.
+    /// </summary>
+    public void EnableOutputScheduler(FfbConfig ffb)
+    {
+        if (_scheduler is not null)
+            return;
+        _scheduler = new OutputScheduler(ffb.MaxPacketsPerSecond, ffb.MaxInFlight, ffb.AckTimeoutMs);
+        if (_effect is not null)
+            _effect.SenderSpaces = true;
+        _writerRunning = true;
+        _writer = new Thread(WriteLoop) { IsBackground = true, Name = "wheelbridge-usb-writer", Priority = ThreadPriority.AboveNormal };
+        _writer.Start();
+    }
+
+    private void WriteLoop()
+    {
+        while (_writerRunning)
+        {
+            byte[]? packet;
+            lock (_schedulerGate)
+                packet = _scheduler?.Next(Diagnostics.LatencyProbe.NowMs);
+            if (packet is null)
+            {
+                _wake.WaitOne(2);
+                continue;
+            }
+            try { Write(packet); } catch { /* the device may be gone; the reader notices */ }
+        }
+    }
+
+    /// <summary>run --latency: the scheduler's packets/s by type, queue and ACK balance, or null.</summary>
+    public string? TakeOutputStats(double sinceMs)
+    {
+        lock (_schedulerGate)
+            return _scheduler?.TakeStatsLine(sinceMs);
+    }
+
+    private void StopWriter()
+    {
+        if (_writer is null)
+            return;
+        _writerRunning = false;
+        _wake.Set();
+        _writer.Join(TimeSpan.FromMilliseconds(500));
+        lock (_schedulerGate)
+        {
+            _scheduler?.Clear();
+            _scheduler = null;
+        }
+        if (_effect is not null)
+            _effect.SenderSpaces = false;
+        _writer = null;
     }
 
     public bool TryRead(out WheelReport report)
@@ -609,6 +690,18 @@ public sealed class RawBackend : IWheelBackend
         string? danger = WheelProtocol.WhyDangerous(packet);
         if (danger is not null)
             throw new InvalidOperationException($"refusing to send {WheelProtocol.Hex(packet)}: {danger}");
+        if (_scheduler is not null)
+        {
+            lock (_schedulerGate)
+            {
+                if (_scheduler is { } scheduler)
+                {
+                    scheduler.Enqueue(packet.ToArray());
+                    _wake.Set();
+                    return;
+                }
+            }
+        }
         Write(packet);
     }
 
@@ -651,7 +744,7 @@ public sealed class RawBackend : IWheelBackend
                 probe.WriteBlock.Add(Diagnostics.LatencyProbe.NowMs - t0);
                 // Report types the wheel answers (PROTOCOL.md 4.0.5).
                 int kk = effectChannel ? buffer[4] & 0x7F : 0;
-                if (ok && kk is >= 0x02 and <= 0x05 or >= 0x07 and <= 0x09 or 0x0B or 0x0C)
+                if (ok && _scheduler is null && kk is >= 0x02 and <= 0x05 or >= 0x07 and <= 0x09 or 0x0B or 0x0C)
                     probe.OnAckablePacketSent(t0);
             }
             _dump?.Out(buffer, ok);
@@ -729,6 +822,9 @@ public sealed class RawBackend : IWheelBackend
         // effect, gives the wheel its autocentre back and stops the rumble
         // (EffectForceOutput.Shutdown). StopForce would only add a duplicate
         // zero and rumble-off in front of it.
+        // The shutdown sequence goes out directly, spaced, after anything
+        // still queued is dropped.
+        StopWriter();
         if (_effect is not null)
         {
             try { _effect.Shutdown(); } catch { }

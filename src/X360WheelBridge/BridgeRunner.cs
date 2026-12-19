@@ -90,6 +90,8 @@ public sealed class BridgeRunner : IDisposable
         // on the wheel, with no loop delay. The PC-side damper then defaults
         // to off: it acts through the whole loop and arrives late.
         _wheelEffects = (backend as RawBackend)?.EffectOutput;
+        if (_wheelEffects is not null && backend is RawBackend scheduled)
+            scheduled.EnableOutputScheduler(config.Ffb);   // writes off the run loop, budgeted
         _engine.NativeConditionsActive = _wheelEffects is not null && config.Ffb.NativeConditions;
         _engine.HybridActive = _wheelEffects is not null && config.Ffb.Mode == FfbMode.Hybrid;
         _engine.HybridTrackUpdateHz = config.Ffb.HybridTrackUpdateHz;
@@ -265,6 +267,9 @@ public sealed class BridgeRunner : IDisposable
             {
                 _nextLatencyLineMs = nowMs + 1000;
                 Out.Line("  " + _latency.SummaryLine(ffbIntervalMs));
+                if (_backend is RawBackend { } stats && stats.TakeOutputStats(nowMs - _lastStatsMs) is { } outLine)
+                    Out.Line("  " + outLine);
+                _lastStatsMs = nowMs;
             }
 
             _frames++;
@@ -533,7 +538,7 @@ public sealed class BridgeRunner : IDisposable
 
     // run --latency
     private LatencyProbe? _latency;
-    private double _nextLatencyLineMs;
+    private double _nextLatencyLineMs, _lastStatsMs;
     private uint _latencySequence;
     private double _latencyLastPosition = double.NaN, _latencyLastGameTorque;
 

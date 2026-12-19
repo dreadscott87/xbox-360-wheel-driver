@@ -143,7 +143,7 @@ public sealed class LatencyProbe
     /// <summary>4. Interval between input reports while the wheel is reporting (gaps over 200 ms left out).</summary>
     public readonly LatencyStats InInterval = new();
 
-    /// <summary>5. How long WinUsb_WritePipe blocks the caller per OUT packet.</summary>
+    /// <summary>5. How long WinUsb_WritePipe blocks per OUT packet (on the writer thread, in run).</summary>
     public readonly LatencyStats WriteBlock = new();
 
     /// <summary>Loop estimate: steering change vs force change at the FFB tick.</summary>
@@ -151,10 +151,12 @@ public sealed class LatencyProbe
 
     private readonly System.Collections.Concurrent.ConcurrentQueue<double> _awaitingAck = new();
     private long _acksUnmatched;
+    private bool _fifoUsed;
 
     /// <summary>An ACK-bearing effect packet went out (any thread).</summary>
     public void OnAckablePacketSent(double sentMs)
     {
+        _fifoUsed = true;
         _awaitingAck.Enqueue(sentMs);
         // Packets the wheel never answers would grow the queue: drop the
         // oldest beyond 64, and anything older than half a second.
@@ -196,9 +198,9 @@ public sealed class LatencyProbe
         return "latency ms med/p95: " +
                S("in->vjoy", InputPath) + " | " +
                S("ffb->out", OutputPath) + " | " +
-               S("out->ack", AckRoundTrip) + $" (awaiting {AwaitingAck}, lost {_acksUnmatched}) | " +
+               S("out->ack", AckRoundTrip) + (_fifoUsed ? $" (awaiting {AwaitingAck}, lost {_acksUnmatched})" : "") + " | " +
                S("in-interval", InInterval) + " | " +
-               S("write", WriteBlock) + " (no queue: synchronous, no ACK wait) | " +
+               S("write", WriteBlock) + " (writer thread) | " +
                loop;
     }
 }

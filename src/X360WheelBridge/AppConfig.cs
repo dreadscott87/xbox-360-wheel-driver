@@ -335,6 +335,35 @@ public sealed class FfbConfig
     public bool HybridLimitSum { get; set; } = true;
 
     /// <summary>
+    /// Raw run: most OUT packets a second, all effects together. On hardware
+    /// the bridge sending freely (constant updates up to 125/s, spring blocks,
+    /// refreshes, rumble) built a backlog in the receiver: ACKs 30-430 ms late
+    /// and the wheel's own input reports slowed to every 40-107 ms. Updates
+    /// are merged to the latest value, so a lower cap loses resolution in time,
+    /// never adds a backlog. Tune: raise it while `run --latency` shows ACKs
+    /// keeping up and input reports at ~8 ms.
+    /// </summary>
+    public double MaxPacketsPerSecond { get; set; } = 60;
+
+    /// <summary>
+    /// Raw run: most packets the wheel answers (PROTOCOL.md 4.0.5) that may be
+    /// un-ACKed at once. Bounds the receiver's queue. 0 = no limit.
+    /// </summary>
+    public int MaxInFlight { get; set; } = 2;
+
+    /// <summary>Raw run: an ACK not back after this long counts as lost and frees its in-flight place.</summary>
+    public double AckTimeoutMs { get; set; } = 150;
+
+    /// <summary>
+    /// Raw: the on-wheel damper, friction and the game's own conditions are
+    /// created with duration 00 (play until stopped, [x360tw]) instead of FF
+    /// with a stop + start every 2 s. Fewer packets. The constant force and
+    /// the hybrid spring stay finite either way, so a crashed bridge leaves
+    /// no push behind.
+    /// </summary>
+    public bool InfiniteConditions { get; set; } = true;
+
+    /// <summary>
     /// Fastest the output torque may change, in full scale per second, so it
     /// cannot flip from -1 to +1 in one tick. 8 lets a kerb strike through
     /// (0.8 in 100 ms) but stretches a full reversal over 250 ms. 0 turns it
@@ -672,6 +701,9 @@ public sealed class AppConfig
         Ffb.HybridWindowMs = Math.Clamp(Ffb.HybridWindowMs, 100.0, 3000.0);
         Ffb.HybridFitLagMs = Math.Clamp(Ffb.HybridFitLagMs, 0.0, 200.0);
         Ffb.HybridFadeBelow = Math.Clamp(Ffb.HybridFadeBelow, 0.0, 0.5);
+        Ffb.MaxPacketsPerSecond = Math.Clamp(Ffb.MaxPacketsPerSecond, 5.0, 125.0);
+        Ffb.MaxInFlight = Math.Clamp(Ffb.MaxInFlight, 0, 32);
+        Ffb.AckTimeoutMs = Math.Clamp(Ffb.AckTimeoutMs, 20.0, 2000.0);
         Ffb.MaxSlewPerSecond = Math.Clamp(Ffb.MaxSlewPerSecond, 0.0, 1000.0);
         Ffb.WheelDeviceGain = Math.Clamp(Ffb.WheelDeviceGain, 0x40, 0x7F);
         Ffb.RumbleGain = Math.Clamp(Ffb.RumbleGain, 0.0, 4.0);

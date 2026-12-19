@@ -501,6 +501,14 @@ bit `8` is a sequence toggle, and `CC` carries per-slot "not ready" bits (`01`,
 complete **[x360tw]**. Effect memory fills after roughly 55–110 creates even
 with frees in between; a reset (`0B 04`) clears it **[x360tw]**.
 
+On hardware, with `run --latency` at `UpdateHz` 100 and no output limit, each
+OUT write blocked about 8 ms, ACK round trips grew from tens of ms to 430 ms,
+and the input report interval rose from 8 ms to 40–107 ms: the radio link was
+saturated and OUT traffic delayed IN traffic **[hw]**. Whether a bare `08 ii MM`
+constant update is answered is not yet confirmed on hardware **[unverified]**;
+`--latency` now prints `9-acks received/sent` to settle it. The bridge paces
+output (`OutputScheduler`, see 4.0.9).
+
 On hardware, a start (`0B 08 00 01`) was answered `A8` and the force still
 applied. So `A8` is "ok, toggle set", not "memory full". Read status `8` as
 memory full only in a `9S` reply to a create **[hw]**.
@@ -559,6 +567,24 @@ the wheel dropped after "command byte 0x04", which was really the reset from
   `Ffb.ResendIntervalMs` while non-zero), at most one every 8 ms. Every 2 s a
   stop and start restarts the finite duration (as x360wheel-ffb does), so a
   crashed bridge lets go within seconds.
+- **Output scheduling (`Wheel/OutputScheduler.cs`):** in `run`, packets go
+  through a queue drained by a writer thread, so a write (about 8 ms on the
+  125 Hz pipe **[hw]**) never delays input reading or the vJoy update. At most
+  `Ffb.MaxPacketsPerSecond` (60) packets a second, constant first, then the
+  Hybrid spring (index 7), then setup/start/stop/free in order, then other
+  condition blocks, then rumble. A queued `08 ii`, `04 ii` or rumble update is
+  replaced by a newer one. Updates wait behind a queued create or device
+  control, and behind a control for the same index. At most `Ffb.MaxInFlight`
+  (2) answered packets are un-ACKed at once; ACKs are matched oldest-first per
+  class (`9S` or `AS`), and an entry older than `Ffb.AckTimeoutMs` (150, as
+  x360wheel-ffb's ACK timeout) is dropped as lost. 50 ms follow a reset
+  **[unverified on hardware]**.
+- **Conditions play until stopped (`Ffb.InfiniteConditions`, default on):**
+  the damper, friction and game conditions are created with duration `00`
+  and never restarted, saving a stop and start per effect every 2 s. `00` is
+  verified for the constant **[x360tw]**, not for conditions
+  **[unverified]**. The constant and the Hybrid spring stay `FF` with the
+  restart, so a crashed bridge still lets go of the strong forces.
 - **On exit**, 20 ms apart: `08 01 00`, stop 1, then stop and free of each
   condition effect, free 1, `0B 20` autocentre on, rumble off.
 - **On-wheel damper (`Ffb.WheelDamper`, default 0.3):** a damper is created at

@@ -886,7 +886,7 @@ Console.WriteLine("On-wheel condition effects");
 {
     string H(byte[] p) => Convert.ToHexString(p);
     Check("create damper at 2: 00 01 0F C0 02 02 05 09 FF FF 00 01",
-        H(WheelProtocol.CreateCondition(2, WheelProtocol.EffectTypeDamper)) == "00010FC002020509FFFF0001", H(WheelProtocol.CreateCondition(2, 0x09)));
+        H(WheelProtocol.CreateCondition(2, WheelProtocol.EffectTypeDamper)) == "00010FC002020509FFFF0001", H(WheelProtocol.CreateCondition(2, 0x09, 0x00)));
     Check("create spring at 3: type 08",
         H(WheelProtocol.CreateCondition(3, WheelProtocol.EffectTypeSpring)) == "00010FC002030508FFFF0001", "");
     bool threw = false;
@@ -903,7 +903,7 @@ Console.WriteLine("On-wheel condition effects");
     Check("full scale is 127 / -127", WheelProtocol.ToSigned(1.0) == 127 && WheelProtocol.ToSigned(-2.0) == -127, "");
     Check("condition packets are not on the never-send list",
         WheelProtocol.WhyDangerous(WheelProtocol.Condition(2, sym)) is null
-        && WheelProtocol.WhyDangerous(WheelProtocol.CreateCondition(2, 0x09)) is null, "");
+        && WheelProtocol.WhyDangerous(WheelProtocol.CreateCondition(2, 0x09, 0x00)) is null, "");
 
     // The bridge's wheel damper: created and started with the constant, kept alive, freed at exit.
     var sent = new List<byte[]>();
@@ -912,9 +912,9 @@ Console.WriteLine("On-wheel condition effects");
     int IndexOf(byte[] want) => sent.FindIndex(p => p.AsSpan().SequenceEqual(want));
     fx.Update(0);          // setup (constant)
     fx.Update(0);          // conditions follow on the next tick
-    Check("wheel damper created at index 2 as a damper", Has(WheelProtocol.CreateCondition(2, 0x09)), "");
+    Check("wheel damper created at index 2 as a damper", Has(WheelProtocol.CreateCondition(2, 0x09, 0x00)), "");
     Check("its condition block is sent after the create",
-        IndexOf(WheelProtocol.Condition(2, sym)) > IndexOf(WheelProtocol.CreateCondition(2, 0x09)), "");
+        IndexOf(WheelProtocol.Condition(2, sym)) > IndexOf(WheelProtocol.CreateCondition(2, 0x09, 0x00)), "");
     Check("and it is started", Has(WheelProtocol.Start(2)), "");
     Check("the constant stays at index 1", Has(WheelProtocol.CreateConstant(1, 0xFF)) && Has(WheelProtocol.Start(1)), "");
     Check("one condition playing", fx.ConditionsPlaying == 1, $"{fx.ConditionsPlaying}");
@@ -930,7 +930,7 @@ Console.WriteLine("On-wheel condition effects");
     fx.Update(0);
     fx.Update(0);
     Check("after a reconnect the damper is created again",
-        Has(WheelProtocol.CreateCondition(2, 0x09)) && Has(WheelProtocol.Start(2)), "");
+        Has(WheelProtocol.CreateCondition(2, 0x09, 0x00)) && Has(WheelProtocol.Start(2)), "");
 
     // Native game conditions: index 3..6, stopped when the game stops them.
     sent.Clear();
@@ -938,7 +938,7 @@ Console.WriteLine("On-wheel condition effects");
     fx.SetNativeConditions(spring, null, null, null);
     fx.Update(0);
     Check("game spring created at index 3 and started",
-        Has(WheelProtocol.CreateCondition(3, 0x08)) && Has(WheelProtocol.Condition(3, spring)) && Has(WheelProtocol.Start(3)), "");
+        Has(WheelProtocol.CreateCondition(3, 0x08, 0x00)) && Has(WheelProtocol.Condition(3, spring)) && Has(WheelProtocol.Start(3)), "");
     sent.Clear();
     fx.SetNativeConditions(null, null, null, null);
     fx.Update(0);
@@ -1212,7 +1212,7 @@ Console.WriteLine("Hybrid: centring fit, on-wheel spring, residual");
     fx.Update(0);
     var friction = ConditionBlock.Symmetric(0.2);
     Check("WheelFriction 0.2 (default): friction created at 8, block, started",
-        Has(WheelProtocol.CreateCondition(8, WheelProtocol.EffectTypeFriction)) && Has(WheelProtocol.Condition(8, friction))
+        Has(WheelProtocol.CreateCondition(8, WheelProtocol.EffectTypeFriction, 0x00)) && Has(WheelProtocol.Condition(8, friction))
         && Has(WheelProtocol.Start(8)), "");
     sent.Clear();
     fx.SetHybridSpring(block);
@@ -1446,7 +1446,7 @@ Console.WriteLine("Latency probe");
     probe.OnAck(1000);   // the second is more than 500 ms old: lost, and this ACK has nothing to match
     string line = probe.SummaryLine(10);
     Check("summary line: out->ack 8.0, one lost", line.Contains("out->ack 8.0/8.0") && line.Contains("lost 1"), line);
-    Check("summary line says the write is synchronous with no ACK wait", line.Contains("no ACK wait"), "");
+    Check("summary line names the writer thread", line.Contains("writer thread"), "");
 }
 
 Console.WriteLine();
@@ -1512,6 +1512,92 @@ Console.WriteLine("Steering lead (Input.SteerLeadMs): prediction against the loo
         $"amplitude {noLead.Early:0.000} at 0.5-1.5 s, {noLead.Late:0.000} at 5-6 s");
     Check("with 35 ms lead it decays", withLead.Late < 0.3 * withLead.Early,
         $"amplitude {withLead.Early:0.000} at 0.5-1.5 s, {withLead.Late:0.000} at 5-6 s");
+}
+
+Console.WriteLine();
+Console.WriteLine("Output scheduler: budget, latest value, priority, in flight");
+{
+    string H(byte[]? p) => p is null ? "-" : Convert.ToHexString(p);
+    var con = (sbyte v) => WheelProtocol.ConstantParams(1, v);
+    Check("classify: 08 = constant, ACK class 9", OutputScheduler.Describe(con(5)) is var d1 && d1.Kind == OutputScheduler.Kind.Constant && d1.AckClass == '9', $"{d1}");
+    Check("classify: 04 at 7 = spring", OutputScheduler.Describe(WheelProtocol.Condition(7, ConditionBlock.Symmetric(0.5))).Kind == OutputScheduler.Kind.Spring, "");
+    Check("classify: 04 at 2 = block", OutputScheduler.Describe(WheelProtocol.Condition(2, ConditionBlock.Symmetric(0.5))).Kind == OutputScheduler.Kind.Block, "");
+    Check("classify: start = control, ACK class A, index 1", OutputScheduler.Describe(WheelProtocol.Start(1)) is var d2 && d2.Kind == OutputScheduler.Kind.Control && d2.AckClass == 'A' && d2.Index == 1, $"{d2}");
+    Check("classify: rumble = rumble, no ACK", OutputScheduler.Describe(WheelProtocol.Rumble(10, 20)) is var d3 && d3.Kind == OutputScheduler.Kind.Rumble && d3.AckClass == '\0', $"{d3}");
+    Check("classify: toggle bit ignored", OutputScheduler.Describe(WheelProtocol.ConstantParams(1, 5).Select((b, i) => i == 4 ? (byte)(b | 0x80) : b).ToArray()).Kind == OutputScheduler.Kind.Constant, "");
+
+    // Budget: 50/s = one packet per 20 ms.
+    var sch = new OutputScheduler(50, 0, 150);
+    sch.Enqueue(con(1));
+    Check("first packet goes at once", sch.Next(0) is not null, "");
+    sch.Enqueue(con(2));
+    Check("within 20 ms: wait", sch.Next(10) is null, "");
+    Check("at 20 ms: the next", H(sch.Next(20)) == H(con(2)), "");
+
+    // Latest value only: three constant updates queued -> one packet, the last.
+    sch.Enqueue(con(3)); sch.Enqueue(con(4)); sch.Enqueue(con(5));
+    Check("merged: one in the queue", sch.QueueDepth == 1 && sch.Merged == 2, $"depth {sch.QueueDepth}, merged {sch.Merged}");
+    Check("merged: the latest value goes", H(sch.Next(40)) == H(con(5)), "");
+    Check("then nothing", sch.Next(60) is null, "");
+
+    // Priority: rumble, a block, a stop, a spring and a constant queued -> constant, spring, stop, block, rumble.
+    var pri = new OutputScheduler(1000, 0, 150);
+    pri.Enqueue(WheelProtocol.Rumble(9, 9));
+    pri.Enqueue(WheelProtocol.Condition(2, ConditionBlock.Symmetric(1)));
+    pri.Enqueue(WheelProtocol.Stop(4));
+    pri.Enqueue(WheelProtocol.Condition(7, ConditionBlock.Symmetric(0.5)));
+    pri.Enqueue(con(9));
+    var order = new List<OutputScheduler.Kind>();
+    for (int t = 0; t < 10; t += 2) if (pri.Next(t) is { } p) order.Add(OutputScheduler.Describe(p).Kind);
+    Check("priority: constant, spring, control, block, rumble",
+        string.Join(",", order) == "Constant,Spring,Control,Block,Rumble", string.Join(",", order));
+
+    // Order where it matters: a block waits for its create; everything waits for device control.
+    var ord = new OutputScheduler(1000, 0, 150);
+    ord.Enqueue(WheelProtocol.DeviceControl(WheelProtocol.ControlReset));
+    ord.Enqueue(WheelProtocol.CreateCondition(2, WheelProtocol.EffectTypeDamper));
+    ord.Enqueue(WheelProtocol.Condition(2, ConditionBlock.Symmetric(1)));
+    ord.Enqueue(con(7));
+    var seq = new List<string>();
+    for (int t = 0; t < 200; t += 1) if (ord.Next(t) is { } p) seq.Add($"{t}:{OutputScheduler.Describe(p).Kind}");
+    Check("setup order kept: reset, create, then the updates", seq.Count == 4 && seq[0].EndsWith("Control") && seq[1].EndsWith("Control")
+        && seq[2].EndsWith("Constant") && seq[3].EndsWith("Block"), string.Join(" ", seq));
+    Check("50 ms gap after a reset", seq.Count > 1 && int.Parse(seq[1].Split(':')[0]) >= 50, string.Join(" ", seq));
+
+    // In flight: at most 2 un-ACKed; an ACK frees one; no ACK within 150 ms counts as lost.
+    var fl = new OutputScheduler(1000, 2, 150);
+    fl.Enqueue(WheelProtocol.Start(1)); fl.Enqueue(WheelProtocol.Start(2)); fl.Enqueue(WheelProtocol.Start(3));
+    fl.Enqueue(WheelProtocol.Rumble(1, 1));
+    Check("in flight: two answered packets go", fl.Next(0) is not null && fl.Next(2) is not null && fl.InFlight == 2, $"{fl.InFlight}");
+    var third = fl.Next(4);
+    Check("the third waits, but unanswered rumble may pass", third is not null && OutputScheduler.Describe(third).Kind == OutputScheduler.Kind.Rumble, H(third));
+    Check("nothing else while two are in flight", fl.Next(6) is null, "");
+    Near("an AS ACK matches the oldest start: round trip 30 ms", fl.OnAck(0xA, 30), 30, 1e-9);
+    Check("then the third start goes", fl.Next(32) is { } st && OutputScheduler.Describe(st).Index == 3, "");
+    fl.Next(500);
+    Check("no ACK within 150 ms: lost, and its place freed", fl.Lost == 2 && fl.InFlight == 0, $"lost {fl.Lost}, in flight {fl.InFlight}");
+    string stats = fl.TakeStatsLine(1000);
+    Check("stats line: per-type rate, in flight, ACK balance", stats.Contains("ctrl 3") && stats.Contains("rumble 1") && stats.Contains("A-acks 1/3"), stats);
+
+    // EffectForceOutput: infinite conditions need no refresh; the constant still has one.
+    var sent = new List<byte[]>();
+    var fx = new EffectForceOutput(p => sent.Add(p), new FfbConfig { ResendIntervalMs = 0, WheelDamper = 0.5, WheelFriction = 0 }) { SenderSpaces = true };
+    fx.Update(0); fx.Update(0);
+    Check("InfiniteConditions (default): the damper is created with duration 00",
+        sent.Any(p => p.AsSpan().SequenceEqual(WheelProtocol.CreateCondition(2, WheelProtocol.EffectTypeDamper, 0x00))), "");
+    sent.Clear();
+    Thread.Sleep(2100);
+    fx.Update(0);
+    Check("after 2 s: the constant is refreshed, the damper is not",
+        sent.Any(p => p.AsSpan().SequenceEqual(WheelProtocol.Start(1))) && !sent.Any(p => p.AsSpan().SequenceEqual(WheelProtocol.Start(2))),
+        string.Join(" ", sent.Select(H)));
+    var springSent = new List<byte[]>();
+    var fx2 = new EffectForceOutput(p => springSent.Add(p), new FfbConfig { WheelDamper = 0, WheelFriction = 0 }) { SenderSpaces = true };
+    fx2.Update(0);
+    fx2.SetHybridSpring(ConditionBlock.Symmetric(0.5));
+    fx2.Update(0);
+    Check("the hybrid spring stays finite (duration FF)",
+        springSent.Any(p => p.AsSpan().SequenceEqual(WheelProtocol.CreateCondition(7, WheelProtocol.EffectTypeSpring, 0xFF))), "");
 }
 
 Console.WriteLine();

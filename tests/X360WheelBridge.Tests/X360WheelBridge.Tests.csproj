@@ -35,6 +35,7 @@
     <Compile Include="../../src/X360WheelBridge/Wheel/AxisShaping.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/WheelProtocol.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/EffectForceOutput.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/OutputScheduler.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/ButtonDebouncer.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/ButtonAxes.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/SteeringPredictor.cs" />
