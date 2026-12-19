@@ -84,7 +84,9 @@ configurable (`SpringCentreSign`/`Scale`, one conversion,
 `HybridForce.CentreToByte`), `spring <c> <ms> <centre>` measures it, and
 `SpringRunawayMs` falls back to Direct on a runaway. Unset `WheelDamper` is 1.0 in Hybrid. `Input.SteerLeadMs` (35) feeds vJoy
 a predicted steering (`Wheel/SteeringPredictor.cs`) to cancel loop delay.
-In `run`, OUT packets go through `Wheel/OutputScheduler.cs` on a writer
+`Input.SteerCurve`/`SteerCurveMix` (default linear) curve the vJoy steering
+only, after the lead (`SteeringCurve` in `SteeringPredictor.cs`), to lower
+centre gain; the force path keeps the raw rim. In `run`, OUT packets go through `Wheel/OutputScheduler.cs` on a writer
 thread (`Ffb.MaxPacketsPerSecond` 60, `Ffb.MaxInFlight` 2, latest value
 only, constant first) after `--latency` on hardware showed the radio
 saturated (8 ms writes, ACKs 430 ms late, input slowed to 40–107 ms);

@@ -302,6 +302,9 @@ public sealed class BridgeRunner : IDisposable
         bool newReport = report.Sequence != _leadSequence;
         _leadSequence = report.Sequence;
         double steering = _lead.Update(report.SteeringNormalized, nowMs, newReport);
+        // Input.SteerCurve: softer response around the centre, for vJoy only.
+        // The force path (Hybrid fit, conditions) uses the raw rim position.
+        steering = SteeringCurve.Apply(steering, _config.Input.SteerCurve, _config.Input.SteerCurveMix);
         _smoothedSteering = AxisShaping.Smooth(_smoothedSteering, steering, _config.Steering.Smoothing);
 
         if (_steeringAxis != 0)

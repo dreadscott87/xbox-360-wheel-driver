@@ -313,7 +313,8 @@ int RunBridge()
                               $"force feedback {(feeder.HasFfb ? "enabled" : "DISABLED")}");
             Console.WriteLine($"Pad:    {padStatus}");
             Console.WriteLine($"Input:  button debounce {(config.Input.ButtonDebounceMs > 0 ? config.Input.ButtonDebounceMs + " ms" : "off")}; " +
-                              $"steering lead {(config.Input.SteerLeadMs > 0 ? $"{config.Input.SteerLeadMs:0} ms (Input.SteerLeadMs, capped at 0.15)" : "off")}");
+                              $"steering lead {(config.Input.SteerLeadMs > 0 ? $"{config.Input.SteerLeadMs:0} ms (Input.SteerLeadMs, capped at 0.15)" : "off")}; " +
+                              $"steer curve {(config.Input.SteerCurve == 1.0 || config.Input.SteerCurveMix <= 0 ? "linear" : $"{config.Input.SteerCurve:0.##} mix {config.Input.SteerCurveMix:0.##} (centre gain {X360WheelBridge.Wheel.SteeringCurve.CentreGain(config.Input.SteerCurve, config.Input.SteerCurveMix):0.##}, after the lead, vJoy only)")}");
             Console.WriteLine($"Axes:   steering {config.SteeringAxis}, throttle {config.ThrottleAxis}, " +
                               $"brake {config.BrakeAxis}" +
                               (config.CombinedPedalsAxis.Equals("none", StringComparison.OrdinalIgnoreCase)

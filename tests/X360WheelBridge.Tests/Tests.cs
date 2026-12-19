@@ -1601,5 +1601,34 @@ Console.WriteLine("Output scheduler: budget, latest value, priority, in flight")
 }
 
 Console.WriteLine();
+Console.WriteLine("Steering curve (Input.SteerCurve, vJoy only)");
+{
+    double[] curves = { 0.7, 1.0, 1.5, 2.0, 3.0 };
+    double[] mixes = { 0.0, 0.5, 1.0 };
+    bool mono = true, sym = true, ends = true, ident = true;
+    foreach (var c in curves) foreach (var m in mixes)
+    {
+        double prev = double.NegativeInfinity;
+        for (int i = -200; i <= 200; i++)
+        {
+            double x = i / 200.0, y = SteeringCurve.Apply(x, c, m);
+            if (y < prev) mono = false;
+            prev = y;
+            if (Math.Abs(SteeringCurve.Apply(-x, c, m) + y) > 1e-12) sym = false;
+            if (c == 1.0 && Math.Abs(y - x) > 1e-12) ident = false;
+        }
+        if (SteeringCurve.Apply(1, c, m) != 1 || SteeringCurve.Apply(-1, c, m) != -1 || SteeringCurve.Apply(0, c, m) != 0) ends = false;
+    }
+    Check("monotonic for every curve and mix", mono, "");
+    Check("symmetric: f(-x) = -f(x)", sym, "");
+    Check("endpoints kept: 0, +1, -1", ends, "");
+    Check("curve 1 = identity", ident, "");
+    Near("curve 2, mix 1: 0.5 -> 0.25", SteeringCurve.Apply(0.5, 2, 1), 0.25, 1e-12);
+    Near("curve 2, mix 0.5: 0.5 -> 0.375", SteeringCurve.Apply(0.5, 2, 0.5), 0.375, 1e-12);
+    Near("centre gain: curve 2, mix 0.5 = 0.5", SteeringCurve.CentreGain(2, 0.5), 0.5, 1e-12);
+    Check("defaults: linear", new InputConfig().SteerCurve == 1.0 && new InputConfig().SteerCurveMix == 1.0, "");
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

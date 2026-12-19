@@ -276,6 +276,8 @@ The settings that matter most:
 | `Pad.ToggleChord` / `Pad.ToggleHoldMs` | `true` / `1000` | Hold Back+Start this long to switch the virtual controller on or off. |
 | `Input.ButtonDebounceMs` | `20` | Presses pass at once; a release counts only after the contact stays open this long, so chattering contacts give one press, not a burst. 0 = off. |
 | `Input.SteerLeadMs` | `35` | The steering the game sees is predicted this far ahead (position + speed × lead, the lead at most 0.15 of the range, clamped to full lock), so the game's force is for where the rim will be when it arrives. That cancels much of the loop delay behind the oscillation. 0 = off. |
+| `Input.SteerCurve` | `1.0` | Steering response for the game: sign(x)·\|x\|^curve, full lock kept. 1.5–2 softens the centre, which lowers the loop gain when the game's ratio is quick for the wheel's ~270° (EVO's 840° cars are about 3× quick). Applied after `SteerLeadMs`, to vJoy only; force feedback uses the raw rim. |
+| `Input.SteerCurveMix` | `1.0` | Blend with linear, 0–1: (1−m)·x + m·curved. Centre gain is 1−m, so mix 1 with a curve above 1 leaves almost no response just off centre; 0.5–0.7 keeps some. |
 | `Ffb.RawForcePacket` | rumble packet | The output packet in `RumblePacket` mode. `discover` writes this. |
 
 **Rumble texture.** The wheel also has two rumble motors. In Effect mode the

@@ -513,6 +513,18 @@ public sealed class InputConfig
     public double SteerLeadMs { get; set; } = 35;
 
     /// <summary>
+    /// Steering response for the game: out = sign(x)·|x|^curve, blended
+    /// with linear by <see cref="SteerCurveMix"/>. 1 = linear. 1.5–2 softens
+    /// the centre (useful when the game's steering ratio is quick for the
+    /// wheel's ~270°) and keeps full lock. Applied after the lead, to the vJoy
+    /// axis only; force feedback uses the raw rim position. Range 0.5–4.
+    /// </summary>
+    public double SteerCurve { get; set; } = 1.0;
+
+    /// <summary>Blend of the curve with linear, 0–1 (1 = the full curve).</summary>
+    public double SteerCurveMix { get; set; } = 1.0;
+
+    /// <summary>
     /// A press is passed through at once; a release only once the contact
     /// has stayed open this long, so a chattering contact gives one press,
     /// not a burst. Releases are reported this much later. 0 disables it.
@@ -715,6 +727,8 @@ public sealed class AppConfig
         Input ??= new InputConfig();
         Input.ButtonDebounceMs = Math.Clamp(Input.ButtonDebounceMs, 0, 250);
         Input.SteerLeadMs = Math.Clamp(Input.SteerLeadMs, 0.0, 100.0);
+        Input.SteerCurve = double.IsFinite(Input.SteerCurve) ? Math.Clamp(Input.SteerCurve, 0.5, 4.0) : 1.0;
+        Input.SteerCurveMix = double.IsFinite(Input.SteerCurveMix) ? Math.Clamp(Input.SteerCurveMix, 0.0, 1.0) : 1.0;
         Input.ButtonAxisRampMs = Math.Clamp(Input.ButtonAxisRampMs, 0, 2000);
         Input.ButtonAxes ??= new();
         Pad ??= new PadConfig();

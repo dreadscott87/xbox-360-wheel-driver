@@ -276,6 +276,11 @@ wheel (−127…127, + = right).
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
   shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
   and report whether it still bounces.
+- **steering curve** (`Input.SteerCurve`, `SteerCurveMix`): EVO at 840° on
+  a ~270° wheel is about 3× quick. Hands-off on a straight with a small
+  nudge, compare curve 1 (linear), 1.5 mix 1, 2.0 mix 0.6 and 2.0 mix 1;
+  report whether the rim still "goes mental", and whether corner turn-in
+  feels late or vague.
 - **output budget** (`run --latency`, Fit, `UpdateHz` 40): send the `out/s`
   lines with `Ffb.MaxPacketsPerSecond` 60, then 40 and 90, and with
   `Ffb.MaxInFlight` 2, then 0. Watch `in-interval` (it should stay near 8 ms)

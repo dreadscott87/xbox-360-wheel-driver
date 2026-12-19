@@ -87,3 +87,26 @@ public sealed class SteeringPredictor
         return Math.Clamp(position + Lead, -1.0, 1.0);
     }
 }
+
+/// <summary>
+/// Input.SteerCurve / SteerCurveMix: the steering response the game sees,
+/// out = (1 − m)·x + m·sign(x)·|x|^curve. Above 1 it softens the centre
+/// (lower gain around straight ahead, where a quick in-game ratio drives the
+/// loop) and still reaches full lock at ±1. Applied to the vJoy steering
+/// only, after the lead; the force path keeps the raw rim position.
+/// </summary>
+public static class SteeringCurve
+{
+    public static double Apply(double x, double curve, double mix)
+    {
+        x = Math.Clamp(x, -1.0, 1.0);
+        if (curve == 1.0 || mix <= 0)
+            return x;
+        double curved = Math.Sign(x) * Math.Pow(Math.Abs(x), curve);
+        return (1 - mix) * x + mix * curved;
+    }
+
+    /// <summary>Slope at the centre relative to linear (1 = unchanged).</summary>
+    public static double CentreGain(double curve, double mix) =>
+        curve > 1.0 ? 1 - mix : curve == 1.0 ? 1 : double.PositiveInfinity;
+}
