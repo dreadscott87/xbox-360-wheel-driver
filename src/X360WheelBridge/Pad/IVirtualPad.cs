@@ -16,6 +16,12 @@ public interface IVirtualPad : IDisposable
     /// </summary>
     event Action<byte, byte>? Rumble;
 
+    /// <summary>
+    /// Every feedback notification as it arrives: (large motor, small motor,
+    /// LED number). Raised on a driver callback thread, repeats included.
+    /// </summary>
+    event Action<byte, byte, byte>? Feedback;
+
     /// <summary>Which XInput slot the virtual controller got (0-3), or -1 if unknown.</summary>
     int UserIndex { get; }
 }

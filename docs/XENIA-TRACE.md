@@ -119,6 +119,85 @@ and everything downstream is tuning.
 Xenia's Forza 2 compatibility varies by build, so treat a failure to boot as a
 Xenia problem rather than a wheel finding.
 
+## Without patching Xenia: Canary, SDL and the bridge's pad log
+
+A route that needs no Xenia build, using Xenia Canary on the Windows PC with
+the wheel on the bridge (raw backend) and the bridge's virtual Xbox 360
+controller. What it rests on, read from Xenia's source (not checked here):
+
+- `XamInputSetState(user, flags, X_INPUT_VIBRATION*)` is the title's only
+  FFB call. Xenia drops `flags` and passes the left/right 16-bit motor values
+  to the host.
+- With `hid = "sdl"` and `controller_subtypes = "0:wheel"`, Xenia reports
+  subtype WHEEL to the game, so Forza drives it as a wheel. SDL then calls
+  `SDL_RumbleGamepad(left, right, 0)` on the host pad: the bridge's ViGEm
+  controller.
+- `log_level = 3` logs each `XamInputSetState` call's arguments in hex,
+  `flags` included.
+
+### Xenia Canary config (`xenia-canary.config.toml`)
+
+```toml
+[HID]
+hid = "sdl"
+controller_subtypes = "0:wheel"   # slot 0 reports as a wheel
+
+[Logging]
+log_level = 3
+log_file = "xenia.log"
+```
+
+Check the key names against your Canary build's own config file; Canary
+renames options from time to time.
+
+### Bridge settings
+
+- `"Pad": { "Mode": "Full" }`. Full maps the wheel as a 360 wheel would
+  read: steering 1:1 to left stick X, full range, with no deadzone, curve or
+  lead (`Input.SteerCurve` and `SteerLeadMs` only touch vJoy); accelerator to
+  the right trigger, brake to the left; every button 1:1. Leave
+  `Pad.ForwardRumble` off.
+- Run with the motor idle, so the capture is only what the game asked:
+
+  ```powershell
+  WheelBridge run --no-ffb --pad-rumble-log fm2-idle.csv
+  ```
+
+  `--no-ffb` holds the constant at 0 and turns off the on-wheel damper,
+  friction, game conditions and rumble texture. vJoy still runs, but Xenia
+  reads only the virtual 360 controller. Make sure Xenia picks the ViGEm
+  pad as player 1 (the header prints its XInput slot as `user`).
+
+The CSV has a `#` line describing the columns, then
+`t_ms,large,small,led,user,steer,accel,brake,pad_lx,buttons`, one line per
+ViGEm notification, repeats included, with the steering and pedals at that
+moment. ViGEm reports bytes (the high byte of XInput's 16-bit value), so the
+low 8 bits are only in Xenia's log; line the two up by time if they matter.
+
+### The four runs
+
+One file each, about 30 s, noting what you did:
+
+1. **idle**: in the car, stationary, hands off. Does Forza send anything at
+   rest (a hold force, a centring value)?
+2. **left corner**: a steady left-hand corner at speed.
+3. **right corner**: the same to the right. With 2, it shows which motor
+   carries which direction.
+4. **wall**: drive into a wall or barrier at moderate speed. Shows the
+   impact path.
+
+Then, for each:
+
+```powershell
+WheelBridge rumblelog-summary fm2-left.csv
+```
+
+It prints the update rate and interval, the range of each motor, whether
+both are ever on at once (never: a signed force split across the two),
+the correlation of (large − small) with steering, and the quantisation (a
+common step in the byte values). Send the CSVs, the summaries and
+`xenia.log`.
+
 ## Feeding it back
 
 The trace is directly useful to this project: it is a reference force stream to

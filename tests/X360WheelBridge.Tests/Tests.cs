@@ -1698,5 +1698,39 @@ Console.WriteLine("Steering curve (Input.SteerCurve, vJoy only)");
 }
 
 Console.WriteLine();
+Console.WriteLine("Pad rumble log and summary (Xenia capture)");
+{
+    var snap = new PadRumbleLog.InputSnapshot(-0.25, 200, 0, -8192, 0x1000);
+    string line = PadRumbleLog.Format(12.3456, 128, 0, 1, 0, snap);
+    Check("log line matches the column list", line == "12.346,128,0,1,0,-0.2500,200,0,-8192,1000" && PadRumbleLog.Columns.Split(',').Length == line.Split(',').Length, line);
+    Check("log line without input keeps the columns", PadRumbleLog.Format(1, 2, 3, 4, -1, null).Split(',').Length == PadRumbleLog.Columns.Split(',').Length, "");
+
+    // A synthetic capture: 100 Hz, a centring force split onto the two motors.
+    var lines = new List<string> { PadRumbleLog.Header, PadRumbleLog.Columns };
+    for (int i = 0; i < 200; i++)
+    {
+        double st = 0.5 * Math.Sin(i * 0.05);
+        int f = (int)Math.Round(-st * 2 * 255 / 2) / 2 * 2;   // even values only
+        int large = Math.Max(f, 0), small = Math.Max(-f, 0);
+        lines.Add(PadRumbleLog.Format(i * 10.0, (byte)Math.Min(large, 255), (byte)Math.Min(small, 255), 1, 0, snap with { Steer = st }));
+    }
+    string sum = RumbleLogSummary.Summarise(lines);
+    Check("summary: count and rate", sum.Contains("Notifications: 200 over 2.0 s, 100.0 per second"), sum);
+    Check("summary: the motors are never both on", sum.Contains("never"),"");
+    Check("summary: (large - small) anti-correlated with steering", sum.Contains("Correlation of (large - small) with steering: -1.00"),"");
+    Check("summary: quantisation step 2 found", sum.Contains("all multiples of 2"),"");
+    Check("summary: an empty file says so", RumbleLogSummary.Summarise(new[] { PadRumbleLog.Columns }).StartsWith("No notifications"), "");
+
+    // Pad.Mode Full: raw steering, pedals on the triggers, buttons 1:1.
+    var wr = new WheelReport { Steering = -32768, Accelerator = 255, Brake = 17, Buttons = 0x9001 };
+    var pr = PadMapper.Map(wr, PadMode.Full, true, false);
+    Check("Full: steering 1:1 to the left stick X, full range", pr.LeftThumbX == -32768
+        && PadMapper.Map(wr with { Steering = 32767 }, PadMode.Full, true, false).LeftThumbX == 32767
+        && PadMapper.Map(wr with { Steering = 100 }, PadMode.Full, true, false).LeftThumbX == 100, $"{pr.LeftThumbX}");
+    Check("Full: accelerator -> right trigger, brake -> left trigger", pr.RightTrigger == 255 && pr.LeftTrigger == 17, $"{pr}");
+    Check("Full: buttons 1:1", pr.Buttons == 0x9001, $"{pr.Buttons:X4}");
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

@@ -42,6 +42,8 @@ bool rightChannelFlag = HasFlag("right");
 string? backendOption = Option("backend");
 string? dumpInOption = Option("dump-in");
 bool latencyFlag = HasFlag("latency");
+string? padRumbleLogOption = Option("pad-rumble-log");
+bool noFfbFlag = HasFlag("no-ffb");
 
 AppConfig config;
 string configPath;
@@ -65,6 +67,17 @@ if (backendOption is not null)
         return 1;
     }
     config.Backend = parsed;
+}
+if (noFfbFlag)
+{
+    // run --no-ffb: the wheel's motor stays idle, so a capture is only what
+    // the game asked for. Direct with no on-wheel conditions and no texture;
+    // the constant effect is held at 0.
+    config.Ffb.Mode = FfbMode.Direct;
+    config.Ffb.WheelDamper = 0;
+    config.Ffb.WheelFriction = 0;
+    config.Ffb.NativeConditions = false;
+    config.Ffb.RumbleMode = RumbleMode.Off;
 }
 config.Validate();
 
@@ -194,6 +207,18 @@ switch (command.ToLowerInvariant())
     case "run":
         return Run();
 
+    case "rumblelog-summary":
+    {
+        string? file = arguments.FirstOrDefault(a => !a.StartsWith("--"));
+        if (file is null || !File.Exists(file))
+        {
+            Console.Error.WriteLine("Usage: WheelBridge rumblelog-summary <file>  (a run --pad-rumble-log capture)");
+            return 1;
+        }
+        Console.WriteLine(RumbleLogSummary.Summarise(File.ReadLines(file)));
+        return 0;
+    }
+
     default:
         Console.Error.WriteLine($"Unknown command '{command}'.");
         PrintUsage();
@@ -282,7 +307,7 @@ int RunBridge()
         BridgeRunner runner;
         try
         {
-            runner = new BridgeRunner(config, backend, feeder, pad);
+            runner = new BridgeRunner(config, backend, feeder, pad) { NoForce = noFfbFlag };
         }
         catch (InvalidOperationException ex)
         {
@@ -309,6 +334,10 @@ int RunBridge()
                     Console.WriteLine("Dump:   --dump-in needs the raw backend; ignored.");
                 }
             }
+            if (padRumbleLogOption is not null)
+                Console.WriteLine(runner.StartPadRumbleLog(padRumbleLogOption));
+            if (noFfbFlag)
+                Console.WriteLine("Force:  --no-ffb: the wheel's motor stays idle (constant 0, no on-wheel damper, friction or game conditions, no texture).");
             Console.WriteLine($"vJoy:   device {feeder.DeviceId}, {feeder.ButtonCount} buttons, " +
                               $"force feedback {(feeder.HasFfb ? "enabled" : "DISABLED")}");
             Console.WriteLine($"Pad:    {padStatus}");
@@ -431,6 +460,9 @@ void PrintUsage()
         Commands:
           run                Bridge the wheel to the vJoy device (default).
           info               Check XInput, the receiver, and vJoy, and report problems.
+          rumblelog-summary <file>
+                             Summarise a run --pad-rumble-log capture: rate,
+                             motor ranges, overlap, steering correlation, steps.
           exports            Dump XInput's export table, including unnamed ordinals.
           init               Write a config file full of defaults.
           monitor            Show live input from the wheel.
@@ -464,6 +496,11 @@ void PrintUsage()
           --latency          run: print where the loop's time goes, once a second
                              (input path, output path, ACK round trip, report
                              interval, write time, loop estimate).
+          --pad-rumble-log <file>
+                             run: write every rumble notification the virtual pad
+                             gets (large, small, LED, slot) with the steering and
+                             pedals at that moment, to a CSV. Needs Pad.Mode.
+          --no-ffb           run: keep the wheel's motor idle (for a pure capture).
           --deep             discover: also try undocumented command bytes.
           --interactive      discover: ask after each candidate whether you felt it.
           --right            characterize: sweep the right channel instead of the left.

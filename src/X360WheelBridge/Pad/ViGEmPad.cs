@@ -20,12 +20,17 @@ public sealed class ViGEmPad : IVirtualPad
     private readonly IXbox360Controller _pad;
 
     public event Action<byte, byte>? Rumble;
+    public event Action<byte, byte, byte>? Feedback;
 
     private ViGEmPad(ViGEmClient client, IXbox360Controller pad)
     {
         _client = client;
         _pad = pad;
-        _pad.FeedbackReceived += (_, e) => Rumble?.Invoke(e.LargeMotor, e.SmallMotor);
+        _pad.FeedbackReceived += (_, e) =>
+        {
+            Feedback?.Invoke(e.LargeMotor, e.SmallMotor, e.LedNumber);
+            Rumble?.Invoke(e.LargeMotor, e.SmallMotor);
+        };
     }
 
     public int UserIndex

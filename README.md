@@ -275,6 +275,7 @@ The settings that matter most:
 | `Input.ButtonAxisRampMs` | `0` | Travel time for a button-axis, rest to full and back. 0 = instant; 80 gives a softer pull. |
 | `Pad.Mode` | `MenuOnly` | Virtual Xbox 360 controller: `Off`, `MenuOnly` (buttons and D-pad only), `Full` (plus steering on the left stick and pedals on the triggers). Needs ViGEmBus. |
 | `Pad.Buttons` | not set | Which buttons the virtual controller carries: any of `A`, `B`, `X`, `Y`, `LB`, `RB`, `Back`, `Start`, `Guide`, `LS`, `RS`, `DPad`. Not set: `MenuOnly` carries `["A","B","Back","Start","DPad"]`, `Full` carries all. |
+| `Pad.Mode` `Full` | | Steering 1:1 to left stick X (full range, no deadzone, curve or lead: those are vJoy-only), accelerator to RT, brake to LT, buttons 1:1. `run --pad-rumble-log <file>` logs every rumble notification the pad gets; `rumblelog-summary <file>` reads it. See `docs/XENIA-TRACE.md`. |
 | `Pad.ForwardRumble` | `false` | Pass rumble a game sends to the virtual controller on to the wheel's rumble motors. |
 | `Pad.ToggleChord` / `Pad.ToggleHoldMs` | `true` / `1000` | Hold Back+Start this long to switch the virtual controller on or off. |
 | `Input.ButtonDebounceMs` | `20` | Presses pass at once; a release counts only after the contact stays open this long, so chattering contacts give one press, not a burst. 0 = off. |

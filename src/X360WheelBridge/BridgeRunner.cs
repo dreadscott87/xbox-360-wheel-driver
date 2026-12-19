@@ -60,6 +60,36 @@ public sealed class BridgeRunner : IDisposable
     private bool _padEnabled = true;
     private PadReport? _lastPadReport;
     private readonly bool _forwardRumble;
+    private PadRumbleLog? _padRumbleLog;
+
+    /// <summary>run --no-ffb: the wheel's motor stays idle (constant held at 0; the caller also turns off on-wheel conditions).</summary>
+    public bool NoForce { get; init; }
+
+    /// <summary>
+    /// run --pad-rumble-log: log every feedback notification the virtual pad
+    /// gets. Returns a line for the header.
+    /// </summary>
+    public string StartPadRumbleLog(string path)
+    {
+        if (_pad is null)
+            return $"Pad log: no virtual controller (Pad.Mode {_config.Pad.Mode}, or ViGEmBus missing); nothing to log.";
+        try
+        {
+            _padRumbleLog = new PadRumbleLog(path);
+        }
+        catch (Exception ex)
+        {
+            return $"Pad log: could not open {path}: {ex.Message}";
+        }
+        var log = _padRumbleLog;
+        _pad.Feedback += (large, small, led) => log.OnFeedback(large, small, led, SafeUserIndex());
+        return $"Pad log: every rumble notification to {log.Path}";
+    }
+
+    private int SafeUserIndex()
+    {
+        try { return _pad?.UserIndex ?? -1; } catch { return -1; }
+    }
 
     public BridgeRunner(AppConfig config, IWheelBackend backend, VJoyFeeder feeder, IVirtualPad? pad = null)
     {
@@ -226,7 +256,7 @@ public sealed class BridgeRunner : IDisposable
                                      "Check the spring's sign with: WheelBridge spring 0.3 6000 0.5");
                         }
                     }
-                    _backend.SetForce(torque);
+                    _backend.SetForce(NoForce ? 0.0 : torque);
                     if (_latency is not null)
                         SampleLatency(motion.Position, updatesBefore);
 
@@ -382,7 +412,10 @@ public sealed class BridgeRunner : IDisposable
                 : "Virtual Xbox 360 controller OFF (neutral). Back+Start again to switch it back on.");
         }
 
-        SubmitPad(PadMapper.Map(report, _config.Pad.Mode, _padEnabled, _config.Pad.ToggleChord, _padButtonMask));
+        var padReport = PadMapper.Map(report, _config.Pad.Mode, _padEnabled, _config.Pad.ToggleChord, _padButtonMask);
+        if (_padRumbleLog is { } log)
+            log.Input = new PadRumbleLog.InputSnapshot(report.SteeringNormalized, report.Accelerator, report.Brake, padReport.LeftThumbX, report.Buttons);
+        SubmitPad(padReport);
     }
 
     private void SubmitPad(in PadReport padReport)
@@ -632,6 +665,7 @@ public sealed class BridgeRunner : IDisposable
         {
             try { _pad.Submit(PadReport.Neutral); } catch { }
         }
+        _padRumbleLog?.Dispose();
         _ffbBridge.Dispose();
     }
 

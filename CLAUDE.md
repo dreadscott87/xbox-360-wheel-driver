@@ -121,7 +121,7 @@ every result is a zero.
 | `tests/X360WheelBridge.Tests/` | Maths tests. Run anywhere, no Windows needed. |
 | `docs/TESTING.md` | **The hardware run sheet. Start here.** |
 | `docs/PROTOCOL.md` | USB protocol, with every claim sourced and graded. |
-| `docs/XENIA-TRACE.md` | Capturing a reference force stream from a real 360 game. |
+| `docs/XENIA-TRACE.md` | Capturing a reference force stream from a real 360 game (Xenia Canary + `run --no-ffb --pad-rumble-log`, `rumblelog-summary`; `Diagnostics/PadRumbleLog.cs`). |
 | `tools/wheel-setup.ps1` | Read-only Windows environment check. |
 | `tools/bind-clone-receiver.ps1` | Binds the receiver to in-box xusb22 (default) or `-Driver WinUSB` for raw mode. `-WhatIf` for a dry run. |
 
