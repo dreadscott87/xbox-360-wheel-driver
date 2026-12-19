@@ -702,8 +702,12 @@ public sealed class FfbEngine
 
             // The rise limit is for the game's force only: applied to the
             // bridge damper it would delay the damping and feed the wobble.
-            total = RiseLimit(_lastGameOut, Math.Clamp(total, -1.0, 1.0), _config.ForceRiseLimitPerSecond, dt);
+            // Console's lead has its own rate limit and goes on after it, so
+            // a full lead reaches the motor's full +-1.
+            double lead = ConsoleActive ? _console.Lead : 0;
+            total = RiseLimit(_lastGameOut, Math.Clamp(total - lead, -1.0, 1.0), _config.ForceRiseLimitPerSecond, dt);
             _lastGameOut = total;
+            total += lead;
 
             // The bridge's own damper, on top of the game's force. Not scaled
             // by the game's gains (it is the wheel's friction, not an
@@ -786,6 +790,11 @@ public sealed class FfbEngine
     }
 
     /// <summary>Console: spring strength now, 0..1.</summary>
+    public double ConsoleLead
+    {
+        get { lock (_gate) return _console.Lead; }
+    }
+
     public double ConsoleKs
     {
         get { lock (_gate) return _console.Ks; }

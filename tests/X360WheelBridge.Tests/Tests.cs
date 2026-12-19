@@ -2092,17 +2092,39 @@ Console.WriteLine("Console nudges: direct deadband, gain slew, centre lead; cent
     Check("gain slew: 0 -> 1 takes about 0.5 s", fullAtMs is >= 480 and <= 560, $"{fullAtMs:0} ms");
     Check("gain slew: no jump over 4 steps (2/s x 30 ms x 63)", maxJump <= 4, $"{maxJump}");
     Check("gain slew: at most one change per 30 ms", minGap2 >= 30 - 1e-9, $"{minGap2:0} ms");
+    Check("status shows the lead", ConsoleForce.StatusText(0.5, ConsoleSpringSource.Effect, null, null, 0.42) == "cons ks 0.50 src effect lead +0.42 | ",
+        ConsoleForce.StatusText(0.5, ConsoleSpringSource.Effect, null, null, 0.42));
+    // Full lead reaches the motor: not held back by the game force's 3/s rise limit.
+    var full = new FfbEngine(new FfbConfig { Mode = FfbMode.Console, ConsoleAutoGain = false, ConsoleSmoothMs = 0, ConsoleDirectGain = 0,
+        ConsoleSpringCentreLead = 1.0, BridgeDamping = 0, ForceRiseLimitPerSecond = 3, InvertForce = false, IdleSpringGain = 0 }) { ConsoleActive = true };
+    full.ApplyOperation(new FfbEffOp { EffectBlockIndex = 1, EffectOp = FfbOp.Start, LoopCount = 1 }, 0);
+    full.ApplyConstant(new FfbEffConstant { EffectBlockIndex = 1, Magnitude = 10000 });
+    double tq = 0, reachMs = double.NaN;
+    for (int i = 0; i <= 200; i++) { tq = full.ComputeTorque(new WheelMotion { Position = 0.3 }, i * 5.0); if (tq <= -0.9 && double.IsNaN(reachMs)) reachMs = i * 5.0; }
+    Check("full lead drives the motor to -1", tq <= -0.99, $"{tq:0.000}");
+    Check("... at the lead's own 4/s, not the 3/s rise limit", reachMs <= 260, $"{reachMs:0} ms");
     Check("status shows gain steps", ConsoleForce.StatusText(0.5, ConsoleSpringSource.DeviceGain, null, 7) == "cons ks 0.50 src devicegain gs 7/s | ",
         ConsoleForce.StatusText(0.5, ConsoleSpringSource.DeviceGain, null, 7));
 
     // 3. Centre lead.
     Near("centre lead default 0.35", new FfbConfig().ConsoleSpringCentreLead, 0.35, 1e-12);
-    Near("lead fade: 0 inside 0.03", ConsoleForce.LeadFade(0.02), 0, 1e-12);
-    Near("lead fade: 1 past 0.08", ConsoleForce.LeadFade(-0.1), 1, 1e-12);
-    Check("lead fade: between, partial", ConsoleForce.LeadFade(0.055) is > 0.3 and < 0.7, "");
+    var fd = new FfbConfig();
+    Check("lead fade defaults 0.008-0.035, curve 1.5", fd.ConsoleLeadFadeFrom == 0.008 && fd.ConsoleLeadFadeTo == 0.035 && fd.ConsoleLeadCurve == 1.5, "");
+    Near("lead fade: 0 inside FadeFrom", ConsoleForce.LeadFade(0.006, 0.008, 0.035), 0, 1e-12);
+    Near("lead fade: 1 past FadeTo", ConsoleForce.LeadFade(-0.04, 0.008, 0.035), 1, 1e-12);
+    Near("lead fade: smoothstep, half at the midpoint", ConsoleForce.LeadFade(0.0215, 0.008, 0.035), 0.5, 1e-9);
+    Check("lead fade: monotonic and symmetric", Enumerable.Range(0, 50).All(i => ConsoleForce.LeadFade((i + 1) * 0.001, 0.008, 0.035) >= ConsoleForce.LeadFade(i * 0.001, 0.008, 0.035)
+        && ConsoleForce.LeadFade(-i * 0.001, 0.008, 0.035) == ConsoleForce.LeadFade(i * 0.001, 0.008, 0.035)), "");
+    Check("lead fade: full by 0.035, so ordinary racing angles get all of it", ConsoleForce.LeadFade(0.05, 0.008, 0.035) == 1, "");
+    Near("lead curve 1.5: half load -> 0.354", ConsoleForce.LeadShape(0.25, 0.5, 1.5), Math.Pow(0.5, 1.5), 1e-12);
+    Near("lead curve: full load -> 1, clamped beyond p95", ConsoleForce.LeadShape(0.9, 0.5, 1.5), 1, 1e-12);
+    Check("lead curve: progressive (light corners lighter than linear)", ConsoleForce.LeadShape(0.1, 0.5, 1.5) < 0.2 && ConsoleForce.LeadShape(0.1, 0.5, 1.0) == 0.2, "");
+    Check("lead sign hysteresis: holds inside FadeFrom", ConsoleForce.LeadSign(-0.005, 0.008, 1) == 1 && ConsoleForce.LeadSign(0.005, 0.008, -1) == -1, "");
+    Check("lead sign hysteresis: follows the rim past FadeFrom", ConsoleForce.LeadSign(-0.01, 0.008, 1) == -1 && ConsoleForce.LeadSign(0.01, 0.008, -1) == 1, "");
     Near("lead gate: 0 for |force| under 0.05", ConsoleForce.LeadGate(0.04), 0, 1e-12);
     Near("lead gate: 1 from 0.15", ConsoleForce.LeadGate(0.2), 1, 1e-12);
-    var leadCfg = new FfbConfig { Mode = FfbMode.Console, ConsoleAutoGain = false, ConsoleSmoothMs = 0, ConsoleDirectGain = 0, ConsoleSpringCentreLead = 0.35 };
+    FfbConfig LeadCfg(double curve) => new FfbConfig { Mode = FfbMode.Console, ConsoleAutoGain = false, ConsoleSmoothMs = 0, ConsoleDirectGain = 0, ConsoleSpringCentreLead = 0.35, ConsoleLeadCurve = curve };
+    var leadCfg = LeadCfg(1.0);
     var ld = new ConsoleForce(leadCfg);
     double lo = 0;
     for (int i = 0; i < 200; i++) lo = ld.Update(0.6, 0.3, true, 0.005, i * 5.0);
@@ -2116,7 +2138,19 @@ Console.WriteLine("Console nudges: direct deadband, gain slew, centre lead; cent
         maxStep = Math.Max(maxStep, Math.Abs(ld.Lead - lastLead)); lastLead = ld.Lead;
     }
     Check("lead: rate-limited (4/s)", maxStep <= 4 * 0.005 + 1e-12, $"{maxStep:0.000}");
-    Near("lead: chatter around centre settles to none", ld.Lead, 0, 1e-12);
+    for (int i = 0; i < 400; i++) ld.Update(0.6, 0.006 * Math.Sin(i * 0.7), true, 0.005, 4000 + i * 5.0);
+    Near("lead: chatter inside FadeFrom settles to none", ld.Lead, 0, 1e-12);
+    // Sign hysteresis in the force: rim at +0.02, then wobbling across centre within FadeFrom.
+    var hs = new ConsoleForce(LeadCfg(1.0));
+    for (int i = 0; i < 200; i++) hs.Update(0.6, 0.02, true, 0.005, i * 5.0);
+    bool flipped = false;
+    for (int i = 0; i < 200; i++) { hs.Update(0.6, (i % 2 == 0 ? 1 : -1) * 0.007, true, 0.005, 1000 + i * 5.0); if (hs.Lead > 0) flipped = true; }
+    Check("lead: no sign flip-flop while the rim jitters across centre", !flipped, "");
+    var gentle = new ConsoleForce(LeadCfg(1.5));
+    var hard = new ConsoleForce(LeadCfg(1.5));
+    for (int i = 0; i < 200; i++) { gentle.Update(0.3, 0.05, true, 0.005, i * 5.0); hard.Update(1.0, 0.05, true, 0.005, i * 5.0); }
+    Check("lead: gradual to very hard (0.3 load ~0.16 of the hard corner)", Math.Abs(hard.Lead) > 0.34 && Math.Abs(gentle.Lead) / Math.Abs(hard.Lead) is > 0.12 and < 0.2,
+        $"{gentle.Lead:0.000} vs {hard.Lead:0.000}");
     for (int i = 0; i < 200; i++) ld.Update(0.02, 0.3, true, 0.005, 5000 + i * 5.0);
     Near("lead: none on a straight (small |force|)", ld.Lead, 0, 1e-12);
     for (int i = 0; i < 200; i++) ld.Update(0.6, 0.3, true, 0.005, 6000 + i * 5.0);

@@ -33,11 +33,15 @@ namespace X360WheelBridge.Ffb;
 ///    at <see cref="DirectHighPassHz"/> (kerbs, snaps), through a soft-knee
 ///    deadband (ConsoleDirectDeadband) so small physics jitter is dropped. With
 ///    ConsoleDirectChangeOnly, the change over the last 50 ms instead.
-/// 5. Optional (experimental) ConsoleSpringCentreLead: a constant push toward
-///    centre, -sign(rim) x lead x normalised load, faded in between rim 0.03
-///    and 0.08, gated on |force| (none on straights or in menus) and
-///    rate-limited. It uses only the rim position (~8 ms old),
-///    never the game's delayed sign.
+/// 5. ConsoleSpringCentreLead, the corner fight: a constant push toward
+///    centre, -sign(rim) x lead x (|force| / p95)^ConsoleLeadCurve, faded in
+///    between rim ConsoleLeadFadeFrom and ConsoleLeadFadeTo (0.008-0.035:
+///    racing uses only a little of the rim's travel, so the spring's k x
+///    theta stays small and this carries the load), gated on |force| (none
+///    on straights or in menus) and rate-limited. The sign holds until the
+///    rim is past FadeFrom on the other side. It uses only the rim position
+///    (~8 ms old), never the game's delayed sign. The engine adds it after
+///    the game force's rise limit, so full lead reaches the motor.
 /// </remarks>
 public sealed class ConsoleForce
 {
@@ -51,7 +55,6 @@ public sealed class ConsoleForce
     public const double GainIntervalMs = 30.0;        // device gain: at most one change per 30 ms
     public const double GainHoldSteps = 1.0;           // device gain: the target must move more than this to be followed
     public const double ChangeWindowMs = 50.0;         // ConsoleDirectChangeOnly
-    public const double LeadFadeFrom = 0.03, LeadFadeTo = 0.08;
     public const double LeadSlewPerSecond = 4.0;
     public const double LeadLoadFrom = 0.05, LeadLoadTo = 0.15;
 
@@ -61,6 +64,7 @@ public sealed class ConsoleForce
     private double _lastEffectMs = double.NegativeInfinity, _lastAutocentreMs = double.NegativeInfinity;
     private double _lastDirectMs = double.NegativeInfinity, _gainKs = double.NaN, _lead;
     private bool _gainFollowing;
+    private int _leadSign;
     private readonly Queue<(double Ms, double Tau)> _history = new();
     private readonly Queue<double> _gainSends = new();
     private double _nowMs;
@@ -110,6 +114,7 @@ public sealed class ConsoleForce
         _gainKs = double.NaN;
         _gainFollowing = false;
         _lead = 0;
+        _leadSign = 0;
         _history.Clear();
         _gainSends.Clear();
         _lastDirectMs = double.NegativeInfinity;
@@ -143,12 +148,22 @@ public sealed class ConsoleForce
         return Math.Sign(x) * y;
     }
 
-    /// <summary>0 below <see cref="LeadFadeFrom"/>, 1 above <see cref="LeadFadeTo"/>, smoothstep between.</summary>
-    public static double LeadFade(double theta)
+    /// <summary>0 below <paramref name="from"/>, 1 above <paramref name="to"/>, smoothstep between.</summary>
+    public static double LeadFade(double theta, double from, double to)
     {
-        double u = Math.Clamp((Math.Abs(theta) - LeadFadeFrom) / (LeadFadeTo - LeadFadeFrom), 0, 1);
+        if (to <= from)
+            return Math.Abs(theta) >= from ? 1 : 0;
+        double u = Math.Clamp((Math.Abs(theta) - from) / (to - from), 0, 1);
         return u * u * (3 - 2 * u);
     }
+
+    /// <summary>The lead's load shape: min(1, |load| / p95) ^ curve.</summary>
+    public static double LeadShape(double load, double p95, double curve) =>
+        Math.Pow(Math.Clamp(Math.Abs(load) / Math.Max(p95, 1e-6), 0, 1), Math.Max(curve, 0.1));
+
+    /// <summary>Sign hysteresis: the rim's sign once past <paramref name="from"/>, else the previous sign.</summary>
+    public static int LeadSign(double theta, double from, int previous) =>
+        Math.Abs(theta) > from ? Math.Sign(theta) : previous;
 
     /// <summary>Centre lead's gate on the game's smoothed |force|: 0 below 0.05, 1 from 0.15, smoothstep between.</summary>
     public static double LeadGate(double load)
@@ -214,10 +229,12 @@ public sealed class ConsoleForce
 
         // Optional self-aligning push toward centre, from the rim alone.
         double leadWant = 0;
+        _leadSign = LeadSign(theta, _config.ConsoleLeadFadeFrom, _leadSign);
         if (gameActive && _config.ConsoleSpringCentreLead > 0)
         {
-            double norm = _config.ConsoleAutoGain ? Math.Min(1.0, _load / Scale.P95) : Math.Min(1.0, _load);
-            leadWant = -Math.Sign(theta) * _config.ConsoleSpringCentreLead * norm * LeadGate(_load) * LeadFade(theta);
+            double shape = LeadShape(_load, _config.ConsoleAutoGain ? Scale.P95 : 1.0, _config.ConsoleLeadCurve);
+            leadWant = -_leadSign * _config.ConsoleSpringCentreLead * shape * LeadGate(_load)
+                       * LeadFade(theta, _config.ConsoleLeadFadeFrom, _config.ConsoleLeadFadeTo);
         }
         double leadStep = LeadSlewPerSecond * dt;
         _lead += Math.Clamp(leadWant - _lead, -leadStep, leadStep);
@@ -305,9 +322,10 @@ public sealed class ConsoleForce
     }
 
     /// <summary>For the status line: "cons ks 0.62 src effect p95 0.42 gain 2.4 gs 3/s | ".</summary>
-    public static string StatusText(double ks, ConsoleSpringSource source, LoadScale? scale = null, int? gainSteps = null) =>
+    public static string StatusText(double ks, ConsoleSpringSource source, LoadScale? scale = null, int? gainSteps = null, double? lead = null) =>
         $"cons ks {ks:0.00} src {source.ToString().ToLowerInvariant()} " +
         (scale is null ? "" : $"p95 {scale.P95:0.00} gain {scale.Gain:0.0} ") +
+        (lead is { } l ? $"lead {l:+0.00;-0.00;+0.00} " : "") +
         (gainSteps is { } gs ? $"gs {gs}/s " : "") + "| ";
 
     /// <summary>One-pole smoothing with time constant <paramref name="ms"/> (0 = none).</summary>

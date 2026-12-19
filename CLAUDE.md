@@ -102,8 +102,11 @@ lowers the gain with it on (`ConsoleGainFloorInUse`); its gain is slewed
 Against the nudges near centre: `ConsoleDirectDeadband` (0.08, soft knee;
 `ConsoleDirectChangeOnly` uses the 50 ms change), `Ffb.SpringCentreTrim`
 measured by `centrecheck`, and a 4th spring (index 13) only with the
-autocentre off. `ConsoleSpringCentreLead` (0.35, experimental) pushes toward
-centre from the rim alone, faded 0.03–0.08 and gated on |τ|.
+autocentre off. `ConsoleSpringCentreLead` (0.35) is the corner fight: −sign(θ) × lead ×
+(|τ|/p95)^`ConsoleLeadCurve` (1.5), from the rim alone, faded in over
+`ConsoleLeadFadeFrom`–`To` (0.008–0.035: racing uses little of the rim, so
+the spring's kθ stays small), sign held inside FadeFrom, gated on |τ|, 4/s,
+added after the rise limit (full lead reaches ±1); `lead +0.42` on status.
 The code defaults are the tested baseline (d436fb8, "pretty amazing" in EVO;
 `InvertForce` stays per game, false). `presets/*.json` (baseline,
 more-fight, light; embedded in the exe) are applied by `WheelBridge preset

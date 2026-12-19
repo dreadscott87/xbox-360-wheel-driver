@@ -263,7 +263,9 @@ The settings that matter most:
 | `Ffb.ConsoleDirectGain` | `0.3` | Console: add this share of the game's signed force, high-passed at 3 Hz, as constant force (kerbs, snaps, a hint of direction), after `ConsoleDirectDeadband`. Sent only on a change of 2 counts, at most 60/s. |
 | `Ffb.ConsoleDirectDeadband` | `0.08` | Console: the high-passed force passes only beyond this, out = sign(x) × max(0, \|x\| − deadband) × gain, with a soft knee (width deadband/2), so small physics jitter (the "nudges") is dropped and kerbs, snaps and impacts come through. 0 = everything. |
 | `Ffb.ConsoleDirectChangeOnly` | `false` | Console: use the force's change over the last 50 ms instead of the 3 Hz high-pass (through the same deadband): only sudden steps pass, each for about 50 ms. |
-| `Ffb.ConsoleSpringCentreLead` | `0.35` | Console, **experimental**: active self-aligning "fight back" on turn-in. A constant push toward centre, −sign(rim) × lead × normalised load (\|force\| / p95), from the rim position only (about 8 ms old, not the game's delayed sign). Faded in between rim 0.03 and 0.08 so it cannot chatter at centre, gated on the game's \|force\| (none below 0.05, full from 0.15: nothing on straights or in menus), and slewed at 4/s. 0 = off. |
+| `Ffb.ConsoleSpringCentreLead` | `0.35` | Console: the **corner fight**, the main load-dependent force. A constant push toward centre, −sign(rim) × lead × (\|force\| / p95)^`ConsoleLeadCurve`, from the rim position only (about 8 ms old, not the game's delayed sign). Racing uses only a little of the rim's travel, so the spring's k × angle stays small however stiff it is; the lead does not depend on the angle once past a few degrees. Gated on the game's \|force\| (none below 0.05, full from 0.15: nothing on straights or in menus), slewed at 4/s, added after the game force's rise limit so 1.0 reaches the motor's full force. 0 = off. |
+| `Ffb.ConsoleLeadFadeFrom` / `ConsoleLeadFadeTo` | `0.008` / `0.035` | Console lead: none within ±FadeFrom of the centre, full from FadeTo (smoothstep between), in steering units (1 = full lock, so 0.035 is about 5° at the rim). Its sign holds until the rim is past FadeFrom on the other side, so it cannot flip-flop at the centre; the on-wheel dampers settle the rest. |
+| `Ffb.ConsoleLeadCurve` | `1.5` | Console lead: how progressive. 1 = in proportion to the load; higher keeps light corners light and ramps hard ones to the full lead (at 1.5, half the load gives 35%). |
 | `Ffb.ConsoleRumbleFromLoad` | `false` | Console: the small rumble motor also follows how fast the game's \|force\| changes (up to 0.3), on top of the `RumbleMode` texture. |
 | `Ffb.HybridFadeBelow` | `0.03` | Hybrid: the game's force counts as "about zero" below this (and stops counting above 1.5×). While it is, the fit is held, not updated. |
 | `Ffb.HybridIdleMs` | `1500` | Hybrid Fit: the spring fades only after the force has been about zero this long without a break, or no game effect has played for 250 ms (pits, menus). Braking lulls on a straight keep the spring, its k, centre and load level. |
@@ -360,12 +362,14 @@ tested baseline; change the feel with the [Tuning](#tuning) knobs.
 The defaults (`WheelBridge preset baseline`) are the tested feel. Everything
 else is taste. Three presets: `baseline`; `more-fight` (more push back on
 turn-in, firmer centre); `light` (less centring and weight). Apply one with
-`WheelBridge preset <name>` and restart `run`. Five knobs cover nearly all of
+`WheelBridge preset <name>` and restart `run`. These knobs cover nearly all of
 it, all in `config.json`:
 
 | Feel | Knob | Default | More / less |
 | --- | --- | --- | --- |
-| **Strength** (how hard it centres and fights) | `Ffb.ConsoleSpringCount` / `Ffb.ConsoleSpringCentreLead` | `3` / `0.35` | Springs 1–3 set the centring; the lead (0–1) is the active push back toward centre when cornering. `more-fight` uses lead 0.5, `light` 2 springs and 0.2. |
+| **Centring** | `Ffb.ConsoleSpringCount` | `3` | Springs 1–3: how firmly the rim returns to the centre. `light` uses 2. |
+| **Corner fight** | `Ffb.ConsoleSpringCentreLead` | `0.35` | 0–1: how hard the wheel pushes back in a loaded corner (the status line shows `lead +0.42`). `more-fight` uses 0.5, `light` 0.2. |
+| **How progressive** | `Ffb.ConsoleLeadCurve` | `1.5` | 1 = the fight grows in step with the load; 2 = light corners stay light and only the hard ones fight hard. |
 | **Centre feel** | `Input.SteerCurveMix` | `0.6` | Lower (0.4) is less vague around the centre, a quicker first few degrees; higher is calmer and slower there. 0 = linear. |
 | **Weight** (rim heaviness when you move it) | `Ffb.WheelFriction` / `Ffb.WheelDamperCount` | `0.15` / `2` | Friction 0–0.3 adds drag at any speed (too much feels notchy near the centre); dampers 1–3 resist fast moves. |
 | **Kerb jolts** | `Ffb.ConsoleDirectGain` | `0.3` | 0 = none; 0.6 = big. Small jitter is filtered out by `ConsoleDirectDeadband` (0.08) either way. |

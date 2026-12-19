@@ -631,7 +631,8 @@ public sealed class BridgeRunner : IDisposable
                       (_telemetry?.Current is { } tel ? TelemetryEffects.StatusText(tel.Provider.Name, tel.Sample) : "") +
                       (_engine.ConsoleActive ? ConsoleForce.StatusText(_engine.ConsoleKs, _config.Ffb.ConsoleSpringSource,
                           _config.Ffb.ConsoleAutoGain ? _engine.ConsoleScale : null,
-                          _config.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect ? null : _engine.ConsoleGainStepsPerSecond) : "") +
+                          _config.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect ? null : _engine.ConsoleGainStepsPerSecond,
+                          _config.Ffb.ConsoleSpringCentreLead > 0 ? _engine.ConsoleLead : null) : "") +
                       (_backend is RawBackend counted ? $"out {counted.PacketsPerSecond(LatencyProbe.NowMs),3:0}/s " : "") +
                       $"fx {status.ActiveEffects}/{status.AllocatedEffects} " +
                       $"upd {_engine.ParameterReportsPerSecond,3:0}/s " +

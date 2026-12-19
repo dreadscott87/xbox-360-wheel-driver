@@ -416,6 +416,15 @@ public sealed class FfbConfig
     /// </summary>
     public double ConsoleSpringCentreLead { get; set; } = 0.35;
 
+    /// <summary>Console lead: rim position (steering units) where it starts to fade in; below it, none.</summary>
+    public double ConsoleLeadFadeFrom { get; set; } = 0.008;
+
+    /// <summary>Console lead: rim position where it is fully in (smoothstep from ConsoleLeadFadeFrom).</summary>
+    public double ConsoleLeadFadeTo { get; set; } = 0.035;
+
+    /// <summary>Console lead: how progressive. lead x (|force| / p95)^curve; 1 = linear, higher keeps light corners light.</summary>
+    public double ConsoleLeadCurve { get; set; } = 1.5;
+
     /// <summary>Console, source DeviceGain: the lowest device gain used (0-1), so the dampers and friction never fade far.</summary>
     public double ConsoleGainFloor { get; set; } = 0.35;
 
@@ -908,6 +917,9 @@ public sealed class AppConfig
         Ffb.ConsoleDirectDeadband = Math.Clamp(Ffb.ConsoleDirectDeadband, 0.0, 1.0);
         Ffb.ConsoleGainSlewPerSec = Math.Clamp(Ffb.ConsoleGainSlewPerSec, 0.0, 100.0);
         Ffb.ConsoleSpringCentreLead = Math.Clamp(Ffb.ConsoleSpringCentreLead, 0.0, 1.0);
+        Ffb.ConsoleLeadFadeFrom = Math.Clamp(Ffb.ConsoleLeadFadeFrom, 0.0, 0.5);
+        Ffb.ConsoleLeadFadeTo = Math.Clamp(Ffb.ConsoleLeadFadeTo, Ffb.ConsoleLeadFadeFrom, 1.0);
+        Ffb.ConsoleLeadCurve = Math.Clamp(Ffb.ConsoleLeadCurve, 0.25, 4.0);
         if (Ffb.Mode == FfbMode.Console && Ffb.ConsoleSpringSource == ConsoleSpringSource.Autocentre)
             Ffb.KeepWheelAutocentre = true;   // the wheel's own spring is the force
         // A 4th spring copy only with the autocentre off: no second centre to fight.
