@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using X360WheelBridge.Native;
+using X360WheelBridge.VirtualPad;
 using X360WheelBridge.Wheel;
 
 namespace X360WheelBridge.Diagnostics;
@@ -10,10 +11,11 @@ public static class Commands
     public static int Info(AppConfig config, string configPath)
     {
         Console.WriteLine();
-        Console.WriteLine("Xbox 360 Wireless Racing Wheel bridge - system check");
-        Console.WriteLine("===================================================");
+        Console.WriteLine("WheelBridge X360 - system check");
+        Console.WriteLine("===============================");
         Console.WriteLine();
         Console.WriteLine($"Config file: {configPath}{(File.Exists(configPath) ? "" : "  (not present, using defaults)")}");
+        Console.WriteLine($"             looked in --config, then {AppConfig.DefaultPath}, then config.json next to the exe (portable)");
         Console.WriteLine($"Backend setting: {config.Backend}");
         Console.WriteLine();
 
@@ -22,6 +24,7 @@ public static class Commands
         ReportReceivers();
         Console.WriteLine();
         ReportVJoy(config);
+        ReportVirtualPad(config);
         return 0;
     }
 
@@ -68,10 +71,14 @@ public static class Commands
             return;
         }
 
-        foreach (var (path, name) in receivers)
+        foreach (var r in receivers)
         {
-            Console.WriteLine($"  {name}");
-            Console.WriteLine($"    {path}");
+            Console.WriteLine($"  {r.Name}");
+            Console.WriteLine($"    Instance:  {r.InstanceId}");
+            Console.WriteLine($"    Driver:    {r.Service ?? "none"}");
+            if (r.RegisteredGuids.Count > 0)
+                Console.WriteLine($"    Interface GUIDs: {string.Join(", ", r.RegisteredGuids.Select(g => g.ToString("B")))}");
+            Console.WriteLine($"    WinUSB path: {r.WinUsbPath ?? "none"}");
         }
 
         Console.WriteLine();
@@ -88,6 +95,17 @@ public static class Commands
             foreach (string line in error.Split(Environment.NewLine))
                 Console.WriteLine($"    {line}");
         }
+    }
+
+    private static void ReportVirtualPad(AppConfig config)
+    {
+        Console.WriteLine();
+        Console.WriteLine($"Virtual Xbox 360 controller (Pad.Mode = {config.Pad.Mode}):");
+        bool ok = ViGEmPad.Probe(out string message);
+        Console.WriteLine($"  {(ok ? "ok" : "--")}  {message}");
+        if (!ok && config.Pad.Mode != PadMode.Off)
+            Console.WriteLine("      Optional: without it the bridge runs as before, but game menus that only take an " +
+                              "XInput pad need the mouse. tools\\wheel-setup.ps1 offers to install it.");
     }
 
     private static void ReportVJoy(AppConfig config)
@@ -130,6 +148,9 @@ public static class Commands
                     Console.Write($" {HidUsage.Name(usage)}");
             Console.WriteLine();
 
+            Console.WriteLine($"    Buttons as axes (Input.ButtonAxes): " +
+                              ButtonAxes.Describe(ButtonAxes.Resolve(config.Input.ButtonAxes, out _), config.Input.ButtonAxisRampMs));
+
             CheckRequested(config, id);
         }
         catch (DllNotFoundException)
@@ -160,6 +181,16 @@ public static class Commands
                 problems.Add($"the {name} axis {HidUsage.Name(usage)} is not enabled on device {id}");
         }
 
+        var buttonAxes = ButtonAxes.Resolve(config.Input.ButtonAxes, out var axisProblems);
+        foreach (var map in buttonAxes)
+        {
+            if (!VJoy.GetVJDAxisExist(id, map.Usage))
+                problems.Add($"Input.ButtonAxes {map}: axis {HidUsage.Name(map.Usage)} is not enabled on device {id} " +
+                             $"(vJoyConfig {id} -f -a x y z rx ry -b 16 -p 1 -e all)");
+        }
+        foreach (string p in axisProblems)
+            problems.Add($"Input.ButtonAxes: {p}");
+
         if (VJoy.GetVJDButtonNumber(id) < 15)
             problems.Add($"device {id} has fewer than 15 buttons; some wheel buttons will not be mapped");
         if (!VJoy.IsDeviceFfb(id))
@@ -180,30 +211,150 @@ public static class Commands
     // -----------------------------------------------------------------------
 
     /// <summary>Prints live wheel input until interrupted.</summary>
-    public static int Monitor(IWheelBackend backend, CancellationToken token)
+    /// <remarks>
+    /// The wheel only sends a report when a control changes, so an idle wheel
+    /// shows its last known state marked "(no change)", not as missing.
+    /// </remarks>
+    public static int Monitor(IWheelBackend backend, CancellationToken token, bool verbose = false)
     {
         Console.WriteLine($"Reading from {backend.Name} - {backend.Description}");
         Console.WriteLine("Turn the wheel and press the pedals and buttons. Ctrl+C to stop.");
+        if (backend is RawBackend && !verbose)
+            Console.WriteLine("(--verbose prints every USB packet as it arrives.)");
         Console.WriteLine();
+
+        var raw = backend as RawBackend;
+        if (raw is not null && verbose)
+            raw.PacketTap = hex => Console.WriteLine($"\n  {DateTime.Now:HH:mm:ss.fff} IN {hex}");
+
+        uint lastSequence = 0;
+        var sinceChange = Stopwatch.StartNew();
+        var sinceStallCheck = Stopwatch.StartNew();
+        const int blank = 100;
 
         while (!token.IsCancellationRequested)
         {
+            if (raw is not null && sinceStallCheck.ElapsedMilliseconds >= 1000)
+            {
+                sinceStallCheck.Restart();
+                if (raw.TakeInputStallHint() is { } hint)
+                    Console.WriteLine($"\r{"",-blank}\r{DateTime.Now:HH:mm:ss.fff} {hint}");
+            }
+
+            if (raw is not null && !verbose)
+            {
+                foreach (string hex in raw.DrainOtherPackets())
+                {
+                    string note = $"{DateTime.Now:HH:mm:ss.fff} non-input packet (first time seen): {hex}";
+                    Console.WriteLine($"\r{note,-blank}");
+                }
+            }
+
+            string line;
             if (backend.TryRead(out var report))
             {
+                if (report.Sequence != lastSequence)
+                {
+                    lastSequence = report.Sequence;
+                    sinceChange.Restart();
+                }
+                string idle = sinceChange.ElapsedMilliseconds > 250
+                    ? $"(no change {sinceChange.Elapsed.TotalSeconds:0}s)"
+                    : "";
                 string buttons = DescribeButtons(report);
-                Console.Write($"\rsteer {report.Steering,7} ({report.SteeringNormalized,6:+0.00;-0.00})  " +
-                              $"accel {report.Accelerator,3}  brake {report.Brake,3}  " +
-                              $"buttons: {buttons,-40}");
+                line = $"steer {report.Steering,7} ({report.SteeringNormalized,6:+0.00;-0.00})  " +
+                       $"accel {report.Accelerator,3}  brake {report.Brake,3}  " +
+                       $"buttons: {buttons,-24} {idle}";
             }
             else
             {
-                Console.Write("\rwheel not reporting                                                        ");
+                line = WheelState.Describe(backend.LinkState);
             }
+
+            Console.Write($"\r{line,-blank}");
             Thread.Sleep(16);
         }
 
+        if (raw is not null)
+            raw.PacketTap = null;
         Console.WriteLine();
         return 0;
+    }
+
+    /// <summary>
+    /// <c>monitor --buttons</c> (raw backend): one line per button change,
+    /// taken from every input report as it arrives (not sampled), plus any
+    /// non-input packet other than the periodic <c>00 00 00 F0</c> status.
+    /// For bisecting which command makes buttons stop reporting: run a
+    /// <c>send</c>, then this.
+    /// </summary>
+    public static int ButtonEvents(IWheelBackend backend, CancellationToken token)
+    {
+        if (backend is not RawBackend raw)
+        {
+            Console.Error.WriteLine("monitor --buttons needs the raw backend (--backend Raw).");
+            return 1;
+        }
+
+        Console.WriteLine($"Button events from {raw.Description}. Ctrl+C to stop.");
+        Console.WriteLine("Each line: time, what changed (+pressed / -released), then everything held.");
+        Console.WriteLine();
+
+        var clock = Stopwatch.StartNew();
+        int last = -1;
+        long reports = 0;
+        raw.PacketTap = hex =>
+        {
+            byte[] d = Convert.FromHexString(hex);
+            if (d.Length >= 18 && d[1] == 0x01 && d[4] == 0x00)
+            {
+                reports++;
+                int buttons = d[6] | (d[7] << 8);
+                if (buttons == last)
+                    return;
+                string change = last < 0 ? "first report" : ButtonChange(last, buttons);
+                last = buttons;
+                Out.Line($"{clock.Elapsed.TotalMilliseconds,9:0} ms  {change,-24} held: {ButtonNames(buttons),-28} (0x{buttons:X4}, report {reports})");
+            }
+            else if (!hex.StartsWith("000000F0", StringComparison.Ordinal))
+            {
+                Out.Line($"{clock.Elapsed.TotalMilliseconds,9:0} ms  packet {hex}");
+            }
+        };
+
+        while (!token.IsCancellationRequested)
+            Thread.Sleep(50);
+
+        raw.PacketTap = null;
+        Out.Flush();
+        Console.WriteLine();
+        Console.WriteLine($"{reports} input reports.");
+        return 0;
+    }
+
+    private static readonly (int Bit, string Name)[] ShortButtonNames =
+    {
+        (0x1000, "A"), (0x2000, "B"), (0x4000, "X"), (0x8000, "Y"),
+        (0x0100, "LB"), (0x0200, "RB"), (0x0020, "Back"), (0x0010, "Start"), (0x0400, "Guide"),
+        (0x0040, "LS"), (0x0080, "RS"),
+        (0x0001, "Up"), (0x0002, "Down"), (0x0004, "Left"), (0x0008, "Right"), (0x0800, "bit0800"),
+    };
+
+    internal static string ButtonNames(int buttons)
+    {
+        var names = ShortButtonNames.Where(b => (buttons & b.Bit) != 0).Select(b => b.Name).ToList();
+        return names.Count == 0 ? "-" : string.Join(",", names);
+    }
+
+    internal static string ButtonChange(int before, int after)
+    {
+        var parts = new List<string>();
+        foreach (var (bit, name) in ShortButtonNames)
+        {
+            if ((after & bit) != 0 && (before & bit) == 0) parts.Add("+" + name);
+            if ((after & bit) == 0 && (before & bit) != 0) parts.Add("-" + name);
+        }
+        return string.Join(" ", parts);
     }
 
     private static string DescribeButtons(in WheelReport report)
@@ -222,23 +373,50 @@ public static class Commands
         if (backend is RawBackend raw)
             Console.WriteLine($"Packet template: {raw.ForcePacketDescription}");
 
+        // The wheel only reports changes: take the starting position from the
+        // last report (waiting briefly for one), and hold it while it is silent.
+        bool known = WheelState.WaitForReport(backend, out var initial, timeoutMs: 500, prompt: false);
+        double start = known ? initial.SteeringNormalized : double.NaN;
+        uint sequence = initial.Sequence;
+        if (!known)
+            Console.WriteLine("Starting position unknown: the wheel has not reported yet (tap a pedal first for a measurement).");
+
         backend.SetForceChannels(left, right);
 
         var clock = Stopwatch.StartNew();
-        double start = double.NaN, extreme = 0;
+        double extreme = 0;
+        int fresh = 0;
+        bool lost = false;
         while (clock.ElapsedMilliseconds < durationMs)
         {
             if (backend.TryRead(out var report))
             {
-                if (double.IsNaN(start)) start = report.SteeringNormalized;
-                double delta = report.SteeringNormalized - start;
-                if (Math.Abs(delta) > Math.Abs(extreme)) extreme = delta;
+                if (report.Sequence != sequence)
+                {
+                    fresh++;
+                    sequence = report.Sequence;
+                }
+                if (!double.IsNaN(start))
+                {
+                    double delta = report.SteeringNormalized - start;
+                    if (Math.Abs(delta) > Math.Abs(extreme)) extreme = delta;
+                }
+            }
+            else if (backend.LinkState == WheelLinkState.Disconnected)
+            {
+                lost = true;
             }
             Thread.Sleep(5);
         }
 
         backend.StopForce();
-        Console.WriteLine($"Largest steering movement while applied: {extreme:+0.000;-0.000} of full lock.");
+        if (lost)
+            Console.WriteLine("The wheel disconnected while the force was applied.");
+        if (double.IsNaN(start))
+            Console.WriteLine($"Steering movement: not measurable without a starting position ({fresh} reports arrived while applied).");
+        else
+            Console.WriteLine($"Largest steering movement while applied: {extreme:+0.000;-0.000} of full lock " +
+                              $"({fresh} new reports; none means nothing on the wheel moved).");
         return 0;
     }
 
@@ -256,9 +434,9 @@ public static class Commands
         Console.Write("Press Enter to start: ");
         Console.ReadLine();
 
-        if (!backend.TryRead(out var initial))
+        if (!WheelState.WaitForReport(backend, out var initial, timeoutMs: 30000, prompt: true))
         {
-            Console.WriteLine("The wheel is not reporting.");
+            Console.WriteLine("No report from the wheel. Is it switched on and bound to the receiver?");
             return 1;
         }
 

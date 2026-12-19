@@ -1,53 +1,94 @@
 <#
 .SYNOPSIS
-    Binds a clone Xbox 360 Wireless Gaming Receiver (USB\VID_045E&PID_0291) to
-    the signed in-box Microsoft driver (xusb22.inf).
+    Binds the Xbox 360 Wireless Gaming Receiver (clone USB\VID_045E&PID_0291
+    or genuine PID_0719) to an in-box Windows driver: the Microsoft Xbox 360
+    driver (xusb22.inf), or generic WinUSB (winusb.inf) for the bridge's raw
+    mode. No Zadig, no Device Manager.
 
 .DESCRIPTION
-    The automated version of README "Setup -> 1. Receiver": Device Manager ->
-    Update driver -> Let me pick -> Xbox 360 Peripherals -> "Xbox 360 Wireless
-    Receiver for Windows".
+    -Driver Xusb (default) is the automated version of README "Setup ->
+    1. Receiver": Device Manager -> Update driver -> Let me pick -> Xbox 360
+    Peripherals -> "Xbox 360 Wireless Receiver for Windows". It is also the way
+    back from WinUSB.
 
-    It uses SetupAPI directly: opens the one device, restricts driver search to
-    %windir%\INF\xusb22.inf (DI_ENUMSINGLEINF), builds the class driver list,
-    picks the entry the INF declares for the genuine receiver
-    (USB\VID_045E&PID_0719) and installs it on this device with DiInstallDevice.
+    -Driver WinUSB binds the receiver to the in-box "WinUsb Device" entry of
+    %windir%\INF\winusb.inf (class USBDevice), which is what Zadig's WinUSB
+    option amounts to, without Zadig's generated INF or self-signed catalog.
 
-    No INF is modified or added, test signing is not touched, and no other
-    device is affected. If the device has no class yet (an unknown device), its
-    class is set to the INF's class (XnaComposite) first, which is what Device
-    Manager does when you pick a driver from another class.
+    Either way it uses SetupAPI directly: opens the one device, restricts the
+    driver search to the one in-box INF (DI_ENUMSINGLEINF), builds the class
+    driver list, picks the wanted entry and installs it on this device with
+    DiInstallDevice. If the device's class differs from the INF's (unknown
+    device, or switching between XnaComposite and USBDevice), the device's
+    class is set to the INF's first, as Device Manager does when you pick a
+    driver from another class.
+
+    No INF is created or modified, test signing is not touched, and no other
+    device is affected.
+
+    In-box winusb.inf registers no device interface by itself, and the hub's
+    GUID_DEVINTERFACE_USB_DEVICE path cannot be used with WinUsb_Initialize
+    (it belongs to the hub's PDO). So -Driver WinUSB also writes the device's
+    Device Parameters\DeviceInterfaceGUIDs = the project's WinUSB interface
+    GUID {7E1C4F2A-3B60-4E5D-9A21-5C0F1B8D2E47} (what Zadig/libwdi do with a
+    random GUID), restarts the device if needed, and then opens that interface
+    with CreateFile + WinUsb_Initialize, exactly as the bridge's raw mode does.
+    -Driver Xusb removes the value again.
+
+.PARAMETER Driver
+    Xusb (default): the Microsoft Xbox 360 receiver driver.
+    WinUSB: generic WinUSB, for `WheelBridge --backend Raw` and `discover`.
 
 .PARAMETER InstanceId
     Device instance ID to bind. Defaults to the single present device matching
-    USB\VID_045E&PID_0291\*.
+    USB\VID_045E&PID_0291\* or USB\VID_045E&PID_0719\*.
 
 .PARAMETER WhatIf
-    Dry run: show the device and the candidate drivers in xusb22.inf, and which
+    Dry run: show the device and the candidate drivers in the INF, and which
     one would be installed. Changes nothing.
 
 .PARAMETER Force
-    Reinstall even if the device is already bound to xusb22 and working.
+    Reinstall even if the device is already on the requested driver and working.
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\bind-clone-receiver.ps1 -WhatIf
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\bind-clone-receiver.ps1 -Driver WinUSB -WhatIf
+
+.EXAMPLE
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\bind-clone-receiver.ps1 -Driver WinUSB
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File .\bind-clone-receiver.ps1
+    # back to the Xbox 360 driver
 #>
 
 param(
+    [ValidateSet('Xusb', 'WinUSB')]
+    [string]$Driver = 'Xusb',
     [string]$InstanceId,
     [switch]$WhatIf,
-    [switch]$Force,
-    [string]$InfPath = (Join-Path $env:windir 'INF\xusb22.inf')
+    [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
 
+# The project's WinUSB device interface GUID. Must match
+# WinUsb.BridgeInterfaceGuid in src/X360WheelBridge/Native/WinUsb.cs.
+$BridgeInterfaceGuid = '{7E1C4F2A-3B60-4E5D-9A21-5C0F1B8D2E47}'
+
 function Write-Good([string]$Text) { Write-Host "  [ ok ] $Text" -ForegroundColor Green }
 function Write-Bad([string]$Text)  { Write-Host "  [fail] $Text" -ForegroundColor Red }
 function Write-Info([string]$Text) { Write-Host "         $Text" }
+
+# Target per driver: INF, the service it installs, and a human name.
+if ($Driver -eq 'WinUSB') {
+    $InfPath       = Join-Path $env:windir 'INF\winusb.inf'
+    $targetService = 'WinUSB'
+    $targetName    = 'WinUSB (in-box "WinUsb Device")'
+} else {
+    $InfPath       = Join-Path $env:windir 'INF\xusb22.inf'
+    $targetService = 'xusb22'
+    $targetName    = 'Xbox 360 Wireless Receiver for Windows (xusb22)'
+}
 
 if (-not [Environment]::Is64BitProcess) {
     Write-Bad 'Run this from 64-bit PowerShell (the SetupAPI structure layouts below are x64).'
@@ -73,13 +114,14 @@ if ($InstanceId) {
     if (-not $dev) { Write-Bad "No present device with instance ID $InstanceId"; exit 1 }
 } else {
     $dev = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
-        Where-Object { $_.InstanceId -like 'USB\VID_045E&PID_0291\*' })
+        Where-Object { $_.InstanceId -like 'USB\VID_045E&PID_0291\*' -or
+                       $_.InstanceId -like 'USB\VID_045E&PID_0719\*' })
     if ($dev.Count -eq 0) {
-        Write-Bad 'No clone receiver (USB\VID_045E&PID_0291) is plugged in.'
+        Write-Bad 'No Xbox 360 wireless receiver (USB\VID_045E&PID_0291 or PID_0719) is plugged in.'
         exit 1
     }
     if ($dev.Count -gt 1) {
-        Write-Bad 'More than one PID_0291 device is present; pick one with -InstanceId:'
+        Write-Bad 'More than one receiver is present; pick one with -InstanceId:'
         $dev | ForEach-Object { Write-Info $_.InstanceId }
         exit 1
     }
@@ -106,11 +148,7 @@ Write-Info "Status      : $($dev.Status)"
 Write-Info "Class       : $($dev.Class)"
 $service = Get-DevProp $InstanceId 'DEVPKEY_Device_Service'
 Write-Info "Service     : $service"
-
-if (-not $Force -and $dev.Status -eq 'OK' -and $service -eq 'xusb22') {
-    Write-Good 'Already bound to the in-box xusb22 driver. Nothing to do (use -Force to reinstall).'
-    exit 0
-}
+Write-Info "Target      : $targetName"
 
 # --- SetupAPI ---------------------------------------------------------------
 
@@ -126,7 +164,7 @@ public class XusbCandidate {
     public int Index;
     public string Description, Manufacturer, Provider, Section, InfFile, Version;
     public string[] HardwareIds;
-    public bool IsReceiver;
+    public bool IsTarget;
 }
 
 public class XusbBindResult {
@@ -144,7 +182,6 @@ public static class XusbBinder {
     const uint SPDRP_CLASSGUID = 8;
     const uint DIIDFLAG_NOFINISHINSTALLUI = 2;
     const int ERROR_NO_MORE_ITEMS = 259;
-    const int ERROR_INSUFFICIENT_BUFFER = 122;
     static readonly IntPtr INVALID_HANDLE = new IntPtr(-1);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -170,6 +207,11 @@ public static class XusbBinder {
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string ProviderName;
         public long DriverDate;
         public ulong DriverVersion;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SP_DEVICE_INTERFACE_DATA {
+        public uint cbSize; public Guid InterfaceClassGuid; public uint Flags; public IntPtr Reserved;
     }
 
     // Fixed part of SP_DRVINFO_DETAIL_DATA_W on x64.
@@ -204,6 +246,23 @@ public static class XusbBinder {
     static extern bool SetupDiGetINFClassW(string inf, out Guid cls, StringBuilder name, uint size, out uint required);
     [DllImport("newdev.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     static extern bool DiInstallDevice(IntPtr hwnd, IntPtr set, IntPtr dev, ref SP_DRVINFO_DATA d, uint flags, [MarshalAs(UnmanagedType.Bool)] out bool needReboot);
+
+    // For the post-install WinUSB check: the same path the bridge opens.
+    const uint DIGCF_PRESENT = 0x02, DIGCF_DEVICEINTERFACE = 0x10;
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr SetupDiGetClassDevsW(ref Guid cls, IntPtr enumerator, IntPtr hwnd, uint flags);
+    [DllImport("setupapi.dll", SetLastError = true)]
+    static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr dev, ref Guid cls, uint index, ref SP_DEVICE_INTERFACE_DATA d);
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool SetupDiGetDeviceInterfaceDetailW(IntPtr set, ref SP_DEVICE_INTERFACE_DATA d, IntPtr buf, uint size, out uint required, IntPtr dev);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr h);
+    [DllImport("winusb.dll", SetLastError = true)]
+    static extern bool WinUsb_Initialize(IntPtr device, out IntPtr iface);
+    [DllImport("winusb.dll", SetLastError = true)]
+    static extern bool WinUsb_Free(IntPtr iface);
 
     static Exception Fail(string step) {
         int err = Marshal.GetLastWin32Error();
@@ -286,21 +345,32 @@ public static class XusbBinder {
         return false;
     }
 
-    // The receiver entry is the one the INF declares for the genuine receiver's
-    // hardware ID. Never the wired controller (PID_028E) or anything else.
-    static XusbCandidate Pick(List<XusbCandidate> list, string inf) {
+    static bool Eq(string a, string b) {
+        return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // xusb: the entry the INF declares for the genuine receiver's hardware ID,
+    //       never the wired controller (PID_028E) or anything else.
+    // winusb: the generic "WinUsb Device" entry (section WINUSB). It matches
+    //       no Xbox hardware ID, so it is chosen by description / section;
+    //       an entry for USB\MS_COMP_WINUSB is preferred if there are several.
+    static XusbCandidate Pick(List<XusbCandidate> list, string inf, string mode) {
         string infName = Path.GetFileName(inf);
         XusbCandidate chosen = null;
         foreach (XusbCandidate c in list) {
-            bool sameInf = c.InfFile != null &&
-                string.Equals(Path.GetFileName(c.InfFile), infName, StringComparison.OrdinalIgnoreCase);
-            c.IsReceiver = sameInf && IdsHave(c, "VID_045E&PID_0719");
-            if (c.IsReceiver && chosen == null) chosen = c;
+            bool sameInf = c.InfFile != null && Eq(Path.GetFileName(c.InfFile), infName);
+            if (mode == "winusb")
+                c.IsTarget = sameInf && (Eq(c.Description, "WinUsb Device") || Eq(c.Section, "WINUSB"));
+            else
+                c.IsTarget = sameInf && IdsHave(c, "VID_045E&PID_0719");
+            if (!c.IsTarget) continue;
+            if (chosen == null || (mode == "winusb" && !IdsHave(chosen, "MS_COMP_WINUSB") && IdsHave(c, "MS_COMP_WINUSB")))
+                chosen = c;
         }
         return chosen;
     }
 
-    public static XusbBindResult Run(string instanceId, string inf, bool dryRun) {
+    public static XusbBindResult Run(string instanceId, string inf, string mode, bool dryRun) {
         XusbBindResult r = new XusbBindResult();
 
         Guid infClass;
@@ -321,24 +391,38 @@ public static class XusbBinder {
             Guid devClass = ReadDev(dev).ClassGuid;
             r.Log.Add("Device class : " + devClass.ToString("B"));
 
+            // The class driver list only holds drivers of the device's class,
+            // so with a different class this is normally empty (an unknown
+            // device with no class may still list them, which is how the
+            // first xusb bind on the test PC went).
             r.Candidates = Build(set, dev, inf);
-            r.Chosen = Pick(r.Candidates, inf);
+            r.Chosen = Pick(r.Candidates, inf, mode);
 
             if (r.Chosen == null && devClass != infClass) {
                 if (dryRun) {
                     r.Log.Add("Device class differs from the INF class; a real run sets the device class to " +
                               infClass.ToString("B") + " first. Listing the INF's drivers without the device:");
                     r.Candidates = ListWithoutDevice(infClass, inf);
-                    r.Chosen = Pick(r.Candidates, inf);
-                } else {
-                    r.Log.Add("Setting device class to " + className + " " + infClass.ToString("B"));
-                    SetupDiDestroyDriverInfoList(set, dev, SPDIT_CLASSDRIVER);
-                    byte[] g = Encoding.Unicode.GetBytes(infClass.ToString("B") + "\0");
-                    if (!SetupDiSetDeviceRegistryPropertyW(set, dev, SPDRP_CLASSGUID, g, (uint)g.Length))
-                        throw Fail("SetupDiSetDeviceRegistryProperty(SPDRP_CLASSGUID)");
-                    r.Candidates = Build(set, dev, inf);
-                    r.Chosen = Pick(r.Candidates, inf);
+                    r.Chosen = Pick(r.Candidates, inf, mode);
+                    return r;
                 }
+                // Check the INF really has the entry before changing anything.
+                XusbCandidate probe = Pick(ListWithoutDevice(infClass, inf), inf, mode);
+                if (probe == null) {
+                    r.Log.Add("The INF has no matching entry; device class left unchanged.");
+                    r.Candidates = ListWithoutDevice(infClass, inf);
+                    Pick(r.Candidates, inf, mode);
+                    return r;
+                }
+                r.Log.Add("Setting device class to " + className + " " + infClass.ToString("B"));
+                byte[] g = Encoding.Unicode.GetBytes(infClass.ToString("B") + "\0");
+                if (!SetupDiSetDeviceRegistryPropertyW(set, dev, SPDRP_CLASSGUID, g, (uint)g.Length))
+                    throw Fail("SetupDiSetDeviceRegistryProperty(SPDRP_CLASSGUID)");
+                SetupDiDestroyDriverInfoList(set, dev, SPDIT_CLASSDRIVER);
+                r.Candidates = Build(set, dev, inf);
+                r.Chosen = Pick(r.Candidates, inf, mode);
+                if (r.Chosen == null)
+                    r.Log.Add("Class set, but the entry did not appear for the device. Re-run with the other -Driver to restore it.");
             }
 
             if (r.Chosen == null || dryRun) return r;
@@ -368,15 +452,131 @@ public static class XusbBinder {
             SetupDiDestroyDeviceInfoList(set);
         }
     }
+
+    // Does what RawBackend.Open does: find the device interface of class
+    // interfaceGuid belonging to instanceId, CreateFile it and
+    // WinUsb_Initialize it. Returns null on success, else the reason.
+    public static string ProbeWinUsb(string instanceId, string interfaceGuid) {
+        Guid cls = new Guid(interfaceGuid);
+        string needle = instanceId.Replace('\\', '#');
+        IntPtr set = SetupDiGetClassDevsW(ref cls, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+        if (set == INVALID_HANDLE) return Fail("SetupDiGetClassDevs").Message;
+        string path = null;
+        try {
+            for (uint i = 0; path == null; i++) {
+                SP_DEVICE_INTERFACE_DATA d = new SP_DEVICE_INTERFACE_DATA();
+                d.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVICE_INTERFACE_DATA));
+                if (!SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref cls, i, ref d)) break;
+                uint required;
+                SetupDiGetDeviceInterfaceDetailW(set, ref d, IntPtr.Zero, 0, out required, IntPtr.Zero);
+                if (required == 0) continue;
+                IntPtr buf = Marshal.AllocHGlobal((int)required);
+                try {
+                    Marshal.WriteInt32(buf, 8); // cbSize of SP_DEVICE_INTERFACE_DETAIL_DATA_W on x64
+                    uint dummy;
+                    if (!SetupDiGetDeviceInterfaceDetailW(set, ref d, buf, required, out dummy, IntPtr.Zero)) continue;
+                    string p = Marshal.PtrToStringUni(IntPtr.Add(buf, 4));
+                    if (p != null && p.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) path = p;
+                } finally {
+                    Marshal.FreeHGlobal(buf);
+                }
+            }
+        } finally {
+            SetupDiDestroyDeviceInfoList(set);
+        }
+        if (path == null) return "no " + cls.ToString("B") + " interface is present for " + instanceId;
+
+        IntPtr h = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000080, IntPtr.Zero);
+        if (h == INVALID_HANDLE) return Fail("CreateFile(" + path + ")").Message;
+        try {
+            IntPtr iface;
+            if (!WinUsb_Initialize(h, out iface)) return Fail("WinUsb_Initialize(" + path + ")").Message;
+            WinUsb_Free(iface);
+            return null;
+        } finally {
+            CloseHandle(h);
+        }
+    }
 }
 '@
 
 if (-not ('XusbBinder' -as [type])) { Add-Type -TypeDefinition $source -Language CSharp }
 
+# --- DeviceInterfaceGUIDs -----------------------------------------------------
+
+$devParams = "HKLM:\SYSTEM\CurrentControlSet\Enum\$InstanceId\Device Parameters"
+
+function Get-InterfaceGuids {
+    try { @((Get-ItemProperty -LiteralPath $devParams -Name DeviceInterfaceGUIDs -ErrorAction Stop).DeviceInterfaceGUIDs) }
+    catch { @() }
+}
+
+function Set-BridgeInterfaceGuid {
+    if (-not (Test-Path -LiteralPath $devParams)) { New-Item -Path $devParams -Force | Out-Null }
+    New-ItemProperty -LiteralPath $devParams -Name DeviceInterfaceGUIDs -PropertyType MultiString `
+        -Value @($BridgeInterfaceGuid) -Force | Out-Null
+}
+
+function Restart-Receiver {
+    & pnputil.exe /restart-device "$InstanceId" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        # Older pnputil without /restart-device.
+        Disable-PnpDevice -InstanceId $InstanceId -Confirm:$false
+        Enable-PnpDevice -InstanceId $InstanceId -Confirm:$false
+    }
+    Start-Sleep -Seconds 2
+}
+
+# Opens the bridge interface like raw mode; on failure restarts the device once
+# (WinUSB only reads DeviceInterfaceGUIDs when it starts) and tries again.
+# Returns $null on success, else the reason.
+function Test-RawOpen {
+    $why = [XusbBinder]::ProbeWinUsb($InstanceId, $BridgeInterfaceGuid)
+    if ($null -eq $why) { return $null }
+    Write-Info "Open check: $why"
+    Write-Info 'Restarting the device so WinUSB picks up DeviceInterfaceGUIDs...'
+    Restart-Receiver
+    return [XusbBinder]::ProbeWinUsb($InstanceId, $BridgeInterfaceGuid)
+}
+
+$guidsNow = Get-InterfaceGuids
+Write-Info "Interface GUIDs: $(if ($guidsNow.Count) { $guidsNow -join ', ' } else { 'none' })"
+
+# Already on the requested driver? Then only the interface GUID may need fixing.
+if (-not $Force -and $dev.Status -eq 'OK' -and $service -eq $targetService) {
+    if ($Driver -eq 'WinUSB') {
+        if ($WhatIf) {
+            Write-Good "Already bound to $targetName. A real run would make sure DeviceInterfaceGUIDs = $BridgeInterfaceGuid and test the open."
+            exit 0
+        }
+        if (-not ($guidsNow -contains $BridgeInterfaceGuid)) {
+            Write-Info "Setting DeviceInterfaceGUIDs = $BridgeInterfaceGuid"
+            Set-BridgeInterfaceGuid
+        }
+        $why = Test-RawOpen
+        if ($null -eq $why) {
+            Write-Good "Already bound to $targetName, and the receiver opens the way raw mode does."
+            exit 0
+        }
+        Write-Bad "Bound to WinUSB, but raw mode still cannot open it: $why"
+        exit 1
+    }
+    if ($guidsNow.Count -gt 0) {
+        if ($WhatIf) {
+            Write-Good "Already bound to $targetName. A real run would remove the leftover DeviceInterfaceGUIDs value."
+            exit 0
+        }
+        Remove-ItemProperty -LiteralPath $devParams -Name DeviceInterfaceGUIDs -ErrorAction SilentlyContinue
+        Write-Info 'Removed the leftover DeviceInterfaceGUIDs value.'
+    }
+    Write-Good "Already bound to $targetName. Nothing to do (use -Force to reinstall)."
+    exit 0
+}
+
 Write-Host ''
 Write-Host ($(if ($WhatIf) { 'Dry run' } else { 'Binding' })) -ForegroundColor Cyan
 try {
-    $result = [XusbBinder]::Run($InstanceId, $InfPath, [bool]$WhatIf)
+    $result = [XusbBinder]::Run($InstanceId, $InfPath, $Driver.ToLowerInvariant(), [bool]$WhatIf)
 } catch {
     $e = $_.Exception
     while ($e.InnerException) { $e = $e.InnerException }
@@ -388,19 +588,34 @@ $result.Log | ForEach-Object { Write-Info $_ }
 Write-Host ''
 Write-Host "Candidate drivers in $InfPath" -ForegroundColor Cyan
 foreach ($c in $result.Candidates) {
-    $mark = if ($c.IsReceiver) { '=>' } else { '  ' }
+    $mark = if ($c -eq $result.Chosen) { '=>' } elseif ($c.IsTarget) { ' *' } else { '  ' }
     Write-Host ("  {0} [{1}] {2}  (section {3}, v{4})" -f $mark, $c.Index, $c.Description, $c.Section, $c.Version)
     Write-Host ("        ids: {0}" -f ($c.HardwareIds -join ', ')) -ForegroundColor Gray
 }
 
 if (-not $result.Chosen) {
-    Write-Bad 'No entry for the wireless receiver (USB\VID_045E&PID_0719) was found in the INF. Nothing installed.'
+    Write-Bad "No '$targetName' entry was found in $InfPath. Nothing installed."
     exit 1
 }
 
 if ($WhatIf) {
+    if ($Driver -eq 'WinUSB') {
+        Write-Info "A real run also sets DeviceInterfaceGUIDs = $BridgeInterfaceGuid for this device."
+    } elseif ($guidsNow.Count -gt 0) {
+        Write-Info 'A real run also removes the DeviceInterfaceGUIDs value.'
+    }
     Write-Good "Would install '$($result.Chosen.Description)' on $InstanceId. Nothing was changed."
     exit 0
+}
+
+# WinUSB reads DeviceInterfaceGUIDs when it starts; xusb22 ignores it, so it
+# is removed on the way back to keep the device as Windows would have it.
+if ($Driver -eq 'WinUSB') {
+    Write-Info "Setting DeviceInterfaceGUIDs = $BridgeInterfaceGuid"
+    Set-BridgeInterfaceGuid
+} elseif ($guidsNow.Count -gt 0) {
+    Remove-ItemProperty -LiteralPath $devParams -Name DeviceInterfaceGUIDs -ErrorAction SilentlyContinue
+    Write-Info 'Removed the DeviceInterfaceGUIDs value.'
 }
 
 Start-Sleep -Seconds 2
@@ -418,9 +633,22 @@ Write-Info "Class   : $($after.Class)"
 Write-Info "Driver  : $desc ($infU, $ver, service $svc)"
 if ($result.NeedReboot) { Write-Host '  A reboot is required to finish.' -ForegroundColor Yellow }
 
-if ($after.Status -eq 'OK') {
-    Write-Good 'Receiver is bound to the in-box driver. Now pair the wheel: receiver button, then the wheel connect button.'
-    exit 0
+if ($after.Status -ne 'OK') {
+    Write-Bad "Driver installed but the device status is '$($after.Status)'. Try unplugging and replugging the receiver."
+    exit 1
 }
-Write-Bad "Driver installed but the device status is '$($after.Status)'. Try unplugging and replugging the receiver."
-exit 1
+
+if ($Driver -eq 'WinUSB') {
+    # Set it again in case the install recreated the key, then open.
+    if (-not ((Get-InterfaceGuids) -contains $BridgeInterfaceGuid)) { Set-BridgeInterfaceGuid }
+    $probe = Test-RawOpen
+    if ($probe) {
+        Write-Bad "Bound to WinUSB, but raw mode cannot open it: $probe"
+        exit 1
+    }
+    Write-Good 'Receiver is on WinUSB and opens the way the bridge does. Next: WheelBridge info, then monitor --backend Raw.'
+    Write-Info 'XInput no longer sees the wheel. Re-run without -Driver to go back to the Xbox 360 driver.'
+} else {
+    Write-Good 'Receiver is bound to the Xbox 360 driver. If the wheel is not seen, pair it: receiver button, then the wheel connect button.'
+}
+exit 0

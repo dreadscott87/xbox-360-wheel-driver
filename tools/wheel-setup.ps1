@@ -4,13 +4,21 @@
     bridge, and explains how to fix whatever is missing.
 
 .DESCRIPTION
-    Read-only. It inspects the wireless receiver's driver binding, the vJoy
-    installation, and whether HidHide is present, then prints what to do next.
-    Nothing is installed or changed.
+    It inspects the wireless receiver's driver binding, the vJoy installation,
+    whether HidHide is present, and whether ViGEmBus (for the optional virtual
+    Xbox 360 controller) is installed, then prints what to do next.
+
+    It changes nothing without asking. Two offers, each only acted on if you
+    answer "y": configure vJoy device 1 for the bridge (vJoyConfig, adds the
+    RX/RY axes used for the handbrake and clutch), and install ViGEmBus with
+    winget if it is missing.
 
 .PARAMETER Raw
     Also report on raw (WinUSB) mode, which is needed to send force commands
     that XInput cannot reach.
+
+.PARAMETER NoInstallPrompt
+    Never offer to install anything; just report.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\wheel-setup.ps1
@@ -18,7 +26,8 @@
 
 [CmdletBinding()]
 param(
-    [switch]$Raw
+    [switch]$Raw,
+    [switch]$NoInstallPrompt
 )
 
 $ErrorActionPreference = 'Stop'
@@ -153,11 +162,49 @@ if ($vjoyDll) {
 }
 
 Write-Host ''
-Write-Host '  Device 1 must be configured in vJoyConf with:' -ForegroundColor Gray
-Write-Host '    - axes X, Y and Z enabled' -ForegroundColor Gray
-Write-Host '    - at least 15 buttons' -ForegroundColor Gray
-Write-Host '    - one POV hat (4-direction discrete)' -ForegroundColor Gray
-Write-Host '    - "Enable Effects" ticked, or no force will reach the wheel' -ForegroundColor Gray
+Write-Host '  Device 1 must be configured with:' -ForegroundColor Gray
+Write-Host '    - axes X, Y, Z (steering, pedals) and RX, RY (buttons as axes:' -ForegroundColor Gray
+Write-Host '      B is the handbrake on RX by default, RY is free for a clutch)' -ForegroundColor Gray
+Write-Host '    - 16 buttons, one POV hat' -ForegroundColor Gray
+Write-Host '    - all force feedback effects enabled, or no force will reach the wheel' -ForegroundColor Gray
+
+# The one command that sets all of that up. -f deletes and recreates device 1,
+# so it is only run when asked, from an elevated prompt.
+$vjoyConfigArgs = @('1', '-f', '-a', 'x', 'y', 'z', 'rx', 'ry', '-b', '16', '-p', '1', '-e', 'all')
+$vjoyConfigLine = 'vJoyConfig ' + ($vjoyConfigArgs -join ' ')
+$vjoyConfigExe = @(
+    "$env:ProgramFiles\vJoy\x64\vJoyConfig.exe",
+    "${env:ProgramFiles(x86)}\vJoy\x64\vJoyConfig.exe"
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+Write-Host ''
+Write-Step "To configure it in one go (elevated prompt, in the vJoy x64 folder):"
+Write-Step "  $vjoyConfigLine"
+
+if ($vjoyDevice -and $vjoyConfigExe -and -not $NoInstallPrompt -and [Environment]::UserInteractive) {
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+        ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $isAdmin) {
+        Write-Step 'Run this script from an elevated PowerShell to have it do that for you.'
+    } else {
+        Write-Host ''
+        Write-Host '  This recreates vJoy device 1 (close games and the bridge first; games keep' -ForegroundColor Gray
+        Write-Host '  seeing the same device, but re-check their bindings afterwards).' -ForegroundColor Gray
+        $answer = Read-Host "  Configure vJoy device 1 now ($vjoyConfigLine)? [y/N]"
+        if ($answer -match '^(y|yes)$') {
+            & $vjoyConfigExe @vjoyConfigArgs
+            if ($LASTEXITCODE -eq 0) {
+                Write-Good 'vJoy device 1 configured. Check with: WheelBridge info'
+            } else {
+                Write-Bad "vJoyConfig exited with code $LASTEXITCODE. Run the line above by hand, or use vJoyConf."
+            }
+        } else {
+            Write-Step 'Left as it is.'
+        }
+    }
+} elseif ($vjoyDevice -and -not $vjoyConfigExe) {
+    Write-Step 'vJoyConfig.exe was not found in Program Files\vJoy\x64; use vJoyConf instead.'
+}
 
 # ---------------------------------------------------------------------------
 
@@ -186,7 +233,11 @@ if ($Raw) {
     Write-Host '  does not expose. The trade-off is that the receiver stops being an'
     Write-Host '  XInput device while WinUSB owns it.'
     Write-Host ''
-    Write-Host '  To switch over:' -ForegroundColor Gray
+    Write-Host '  Quickest, from an elevated PowerShell (in-box WinUSB, no Zadig):' -ForegroundColor Gray
+    Write-Host '    tools\bind-clone-receiver.ps1 -Driver WinUSB      (switch over)' -ForegroundColor Gray
+    Write-Host '    tools\bind-clone-receiver.ps1                     (switch back)' -ForegroundColor Gray
+    Write-Host ''
+    Write-Host '  Or by hand, to switch over:' -ForegroundColor Gray
     Write-Host '    1. Download Zadig (zadig.akeo.ie).' -ForegroundColor Gray
     Write-Host '    2. Options > List All Devices.' -ForegroundColor Gray
     Write-Host '    3. Select the Xbox 360 Wireless Receiver.' -ForegroundColor Gray
@@ -200,11 +251,49 @@ if ($Raw) {
 
 # ---------------------------------------------------------------------------
 
+Write-Heading 'Virtual Xbox 360 controller (optional)'
+
+Write-Host '  Games such as Assetto Corsa EVO only let an XInput pad drive their menus.'
+Write-Host '  With ViGEmBus installed, WheelBridge adds a virtual Xbox 360 controller'
+Write-Host '  carrying the wheel''s buttons (Pad.Mode, MenuOnly by default).'
+Write-Host ''
+
+$vigem = Get-Service -Name 'ViGEmBus' -ErrorAction SilentlyContinue
+if ($vigem) {
+    Write-Good "ViGEmBus is installed (service state: $($vigem.Status))."
+}
+else {
+    Write-Warn2 'ViGEmBus is not installed. The bridge works without it; only the virtual controller is missing.'
+    Write-Step 'Download: https://github.com/nefarius/ViGEmBus/releases  (BSD-3-Clause; retired by its'
+    Write-Step 'author in 2023, still works and is widely used)'
+    Write-Step 'Or:       winget install --id ViGEm.ViGEmBus -e'
+
+    $winget = Get-Command winget -ErrorAction SilentlyContinue
+    if (-not $NoInstallPrompt -and $winget -and [Environment]::UserInteractive) {
+        Write-Host ''
+        $answer = Read-Host '  Install ViGEmBus now with winget? It is a kernel driver; Windows will ask for admin rights. [y/N]'
+        if ($answer -match '^(y|yes)$') {
+            & winget install --id ViGEm.ViGEmBus -e --accept-package-agreements
+            if ($LASTEXITCODE -eq 0) {
+                Write-Good 'ViGEmBus installed. A reboot is not normally needed; restart WheelBridge.'
+            }
+            else {
+                Write-Bad "winget exited with code $LASTEXITCODE. Install it by hand from the link above."
+            }
+        }
+        else {
+            Write-Step 'Left alone.'
+        }
+    }
+}
+
+# ---------------------------------------------------------------------------
+
 Write-Heading 'Next'
 
 Write-Host '  Run the bridge''s own check, which goes further than this script:'
-Write-Host '    x360wheel info' -ForegroundColor White
+Write-Host '    WheelBridge info' -ForegroundColor White
 Write-Host ''
 Write-Host '  Then, with the AC adapter plugged in and your hands off the wheel:'
-Write-Host '    x360wheel discover' -ForegroundColor White
+Write-Host '    WheelBridge discover' -ForegroundColor White
 Write-Host ''

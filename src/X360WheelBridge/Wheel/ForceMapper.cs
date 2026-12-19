@@ -20,8 +20,11 @@ public sealed class ForceMapper
         LastTorque = 0;
     }
 
-    /// <summary>Maps torque (-1..1) onto (left, right) channel bytes.</summary>
-    public (byte Left, byte Right) Map(double torque)
+    /// <summary>
+    /// Applies smoothing and the min/max force window to a torque (-1..1),
+    /// returning the signed torque to output (-1..1, + = right).
+    /// </summary>
+    public double Shape(double torque)
     {
         torque = Math.Clamp(torque, -1.0, 1.0);
 
@@ -49,6 +52,15 @@ public sealed class ForceMapper
 
         magnitude = Math.Clamp(magnitude, 0.0, 1.0);
         LastTorque = Math.Sign(torque) * magnitude;
+        return LastTorque;
+    }
+
+    /// <summary>Maps torque (-1..1) onto (left, right) channel bytes.</summary>
+    public (byte Left, byte Right) Map(double torque)
+    {
+        double shaped = Shape(torque);
+        double magnitude = Math.Abs(shaped);
+        torque = shaped;
 
         byte level = (byte)Math.Round(magnitude * 255.0);
         bool positive = torque >= 0;

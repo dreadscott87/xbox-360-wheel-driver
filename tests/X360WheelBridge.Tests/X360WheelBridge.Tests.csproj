@@ -2,7 +2,8 @@
 
   <!--
     Checks the pure maths in the bridge: force decoding, waveform shapes,
-    condition effects, output mapping and axis shaping. It compiles the
+    condition effects, output mapping, axis shaping and the effect-protocol
+    force output. It compiles the
     relevant sources directly rather than referencing the main project, so it
     can run on any platform; none of the code under test touches Windows.
 
@@ -22,10 +23,36 @@
   <ItemGroup>
     <Compile Include="Tests.cs" />
     <Compile Include="../../src/X360WheelBridge/AppConfig.cs" />
+    <Compile Include="../../src/X360WheelBridge/Presets.cs" />
+    <Compile Include="../../src/X360WheelBridge/Telemetry/TelemetryPages.cs" />
+    <Compile Include="../../src/X360WheelBridge/Telemetry/TelemetryProvider.cs" />
+    <Compile Include="../../src/X360WheelBridge/Telemetry/TelemetryEffects.cs" />
+    <Compile Include="../../src/X360WheelBridge/Telemetry/SpeedWeight.cs" />
+    <Compile Include="../../src/X360WheelBridge/ConsoleOutput.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/FfbEffectState.cs" />
     <Compile Include="../../src/X360WheelBridge/Ffb/FfbEngine.cs" />
+    <Compile Include="../../src/X360WheelBridge/Ffb/TextureExtractor.cs" />
+    <Compile Include="../../src/X360WheelBridge/Ffb/CentringModel.cs" />
+    <Compile Include="../../src/X360WheelBridge/Ffb/HybridForce.cs" />
+    <Compile Include="../../src/X360WheelBridge/Ffb/ConsoleForce.cs" />
+    <Compile Include="../../src/X360WheelBridge/Ffb/KickEffects.cs" />
+    <Compile Include="../../src/X360WheelBridge/Ffb/LearnedStore.cs" />
+    <Compile Include="../../src/X360WheelBridge/Diagnostics/BenchVerdicts.cs" />
+    <Compile Include="../../src/X360WheelBridge/Diagnostics/LatencyProbe.cs" />
+    <Compile Include="../../src/X360WheelBridge/Diagnostics/PadRumbleLog.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/ForceMapper.cs" />
     <Compile Include="../../src/X360WheelBridge/Wheel/AxisShaping.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/WheelProtocol.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/EffectForceOutput.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/OutputScheduler.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/ButtonDebouncer.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/ButtonAxes.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/SteeringPredictor.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/InputStallDetector.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/PacketDump.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/SilentWheelRecovery.cs" />
+    <Compile Include="../../src/X360WheelBridge/Wheel/WheelReport.cs" />
+    <Compile Include="../../src/X360WheelBridge/Pad/PadMapping.cs" />
     <Compile Include="../../src/X360WheelBridge/Native/VJoy.cs" />
     <Compile Include="../../src/X360WheelBridge/Native/XInput.cs" />
   </ItemGroup>

@@ -122,11 +122,13 @@ public struct FfbEffReport
     public ushort Duration;            // ms, 0xFFFF == infinite
     public ushort TriggerRepeatInterval;
     public ushort SamplePeriod;
+    public ushort StartDelay;          // ms (added in vJoy 2.2)
     public byte Gain;                  // 0..255
     public byte TriggerButton;
+    public byte AxesEnabledDirection;  // added in vJoy 2.2
     public int Polar;                  // BOOL: direction is polar (else cartesian)
-    public byte Direction;             // polar: 0x00..0xFF maps to 0..360 degrees / cartesian: X
-    public byte DirY;                  // cartesian: Y
+    public ushort Direction;           // polar: 0x0000..0x7FFF maps to 0..360 degrees / cartesian: X (two's complement)
+    public ushort DirY;                // cartesian: Y (two's complement)
 }
 
 [StructLayout(LayoutKind.Sequential)]

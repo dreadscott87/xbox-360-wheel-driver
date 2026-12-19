@@ -32,6 +32,18 @@ public sealed class ForceCandidate
     public double SignedDeflection { get; set; }
 
     public bool UserFeltIt { get; set; }
+
+    /// <summary>
+    /// New input reports received while this was applied. The wheel only
+    /// reports changes, so zero means nothing on it moved at all.
+    /// </summary>
+    public int FreshReports { get; set; }
+
+    /// <summary>The wheel disconnected during this candidate; the result is void.</summary>
+    public bool Lost { get; set; }
+
+    /// <summary>False if the run stopped before this candidate was tried.</summary>
+    public bool Tried { get; set; }
 }
 
 /// <summary>
@@ -82,9 +94,12 @@ public static class MotorDiscovery
         Console.Write("Press Enter to begin, or Ctrl+C to back out: ");
         Console.ReadLine();
 
-        if (!backend.TryRead(out _))
+        // The wheel only reports changes, so a hands-off wheel may not have
+        // sent anything yet. Get a real position before measuring anything:
+        // assuming 0 would make every later reading a fake deflection.
+        if (!WheelState.WaitForReport(backend, out _, timeoutMs: 30000, prompt: true))
         {
-            Console.WriteLine("The wheel is not reporting. Is it switched on and bound to the receiver?");
+            Console.WriteLine("No report from the wheel. Is it switched on and bound to the receiver?");
             return 1;
         }
 
@@ -98,14 +113,54 @@ public static class MotorDiscovery
         Console.WriteLine();
 
         var candidates = BuildCandidates(backend, deep);
+
+        // Never send anything on the danger list (power-off, input kill, the
+        // delayed reset of payload type 03 - which is what dropped the wheel
+        // after "command byte 0x04" on the test PC: the reset came ~2 s after 0x03).
+        foreach (var unsafeCandidate in candidates.Where(IsDangerous).ToList())
+        {
+            Console.WriteLine($"Skipping {unsafeCandidate.Label}: " +
+                              WheelProtocol.WhyDangerous(unsafeCandidate.Packet ?? unsafeCandidate.ReleasePacket));
+            candidates.Remove(unsafeCandidate);
+        }
         Console.WriteLine($"Trying {candidates.Count} candidate command(s).");
         Console.WriteLine();
 
-        foreach (var candidate in candidates)
+        string? stoppedAt = null;
+        for (int i = 0; i < candidates.Count; i++)
         {
+            var candidate = candidates[i];
             Console.Write($"  {candidate.Label,-46} ");
             Measure(backend, candidate, baseline);
-            Console.Write($"deflection {candidate.Deflection:0.000} ");
+            candidate.Tried = true;
+
+            if (candidate.Lost)
+            {
+                Console.WriteLine("WHEEL DISCONNECTED during this candidate.");
+                // Wait for the wheel's own auto-reconnect, then offer to go on
+                // from the next candidate with a fresh resting position.
+                if (!WaitForReconnect(backend, out double newBaseline, out double newNoise))
+                {
+                    stoppedAt = candidate.Label;
+                    Console.WriteLine("  It did not come back within 10 s. Stopping; results so far are kept.");
+                    break;
+                }
+                if (i + 1 >= candidates.Count)
+                    break;
+                Console.Write($"  Continue from the next candidate ({candidates[i + 1].Label})? [Y/n] ");
+                if ((Console.ReadLine() ?? "").Trim().StartsWith("n", StringComparison.OrdinalIgnoreCase))
+                {
+                    stoppedAt = candidate.Label;
+                    break;
+                }
+                baseline = newBaseline;
+                noise = newNoise;
+                threshold = Math.Max(noise * 4.0, 0.02);
+                Console.WriteLine($"  New resting position {baseline:+0.000;-0.000}, threshold {threshold:0.000}.");
+                continue;
+            }
+
+            Console.Write($"deflection {candidate.Deflection:0.000} ({candidate.FreshReports} reports) ");
 
             if (candidate.Deflection > threshold)
                 Console.Write(candidate.SignedDeflection > 0 ? "-> moved RIGHT" : "-> moved LEFT");
@@ -116,7 +171,10 @@ public static class MotorDiscovery
                 Console.Write("      Did you feel resistance or force? [y/N/q] ");
                 string answer = (Console.ReadLine() ?? "").Trim().ToLowerInvariant();
                 if (answer == "q")
+                {
+                    stoppedAt = candidate.Label;
                     break;
+                }
                 candidate.UserFeltIt = answer.StartsWith("y");
             }
             else
@@ -125,6 +183,13 @@ public static class MotorDiscovery
             }
         }
 
+        var lostOn = candidates.Where(c => c.Lost).Select(c => c.Label).ToList();
+        if (lostOn.Count > 0)
+            Console.WriteLine($"\nThe wheel disconnected during: {string.Join("; ", lostOn)}");
+        int untried = candidates.Count(c => !c.Tried);
+        if (untried > 0)
+            Console.WriteLine($"Stopped after '{stoppedAt}'; {untried} candidate(s) were not tried.");
+
         backend.StopForce();
         WriteLog(backend, candidates, baseline, noise, threshold, deep, interactive);
         return Report(config, candidates, threshold);
@@ -132,11 +197,40 @@ public static class MotorDiscovery
 
     // -----------------------------------------------------------------------
 
+    /// <summary>
+    /// After a disconnect: waits up to 10 s for the wheel to reconnect, then
+    /// for a fresh report (the position may have changed, so the old one is
+    /// not reused), and re-measures the resting position.
+    /// </summary>
+    private static bool WaitForReconnect(IWheelBackend backend, out double baseline, out double noise)
+    {
+        baseline = 0;
+        noise = 0.002;
+        backend.StopForce();
+        Console.WriteLine("  Waiting up to 10 s for it to reconnect...");
+        var clock = Stopwatch.StartNew();
+        while (backend.LinkState == WheelLinkState.Disconnected && clock.ElapsedMilliseconds < 10_000)
+            Thread.Sleep(50);
+        if (backend.LinkState == WheelLinkState.Disconnected)
+            return false;
+
+        Console.WriteLine("  Reconnected. Re-centre the wheel and take your hands off it.");
+        if (!WheelState.WaitForReport(backend, out _, timeoutMs: 30_000, prompt: true))
+            return false;
+        (baseline, noise) = MeasureBaseline(backend);
+        return true;
+    }
+
     private static (double Centre, double Noise) MeasureBaseline(IWheelBackend backend)
     {
-        var samples = Sample(backend, BaselineMs);
+        // Seeded from the last report (Run waited for one), and held while the
+        // wheel is silent, so an idle wheel gives its true resting position.
+        var (samples, _, _) = Sample(backend, BaselineMs);
         if (samples.Count == 0)
-            return (0, 0.01);
+        {
+            backend.TryRead(out var last);
+            return (last.SteeringNormalized, 0.002);
+        }
 
         double mean = samples.Average();
         double noise = samples.Max(v => Math.Abs(v - mean));
@@ -147,12 +241,14 @@ public static class MotorDiscovery
     {
         Apply(backend, candidate);
 
-        var samples = Sample(backend, HoldMs);
+        var (samples, fresh, lost) = Sample(backend, HoldMs);
 
         Release(backend, candidate);
-        Sample(backend, SettleMs);
+        var settle = Sample(backend, SettleMs);
 
-        if (samples.Count == 0)
+        candidate.FreshReports = fresh;
+        candidate.Lost = lost || settle.Lost;
+        if (candidate.Lost || samples.Count == 0)
             return;
 
         double signed = 0;
@@ -166,6 +262,10 @@ public static class MotorDiscovery
         candidate.SignedDeflection = signed;
         candidate.Deflection = Math.Abs(signed);
     }
+
+    private static bool IsDangerous(ForceCandidate c) =>
+        (c.Packet is not null && WheelProtocol.WhyDangerous(c.Packet) is not null) ||
+        (c.ReleasePacket is not null && WheelProtocol.WhyDangerous(c.ReleasePacket) is not null);
 
     private static void Apply(IWheelBackend backend, ForceCandidate candidate)
     {
@@ -182,17 +282,36 @@ public static class MotorDiscovery
         backend.StopForce();
     }
 
-    private static List<double> Sample(IWheelBackend backend, double durationMs)
+    /// <summary>
+    /// Samples the wheel's position for a while. Between reports the last
+    /// reported position is held: the wheel only reports changes, so silence
+    /// means it has not moved. Lost is set if the wheel disconnected.
+    /// </summary>
+    private static (List<double> Samples, int Fresh, bool Lost) Sample(IWheelBackend backend, double durationMs)
     {
         var samples = new List<double>();
+        int fresh = 0;
+        bool lost = false;
+        uint? sequence = backend.TryRead(out var first) ? first.Sequence : null;
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed.TotalMilliseconds < durationMs)
         {
             if (backend.TryRead(out var report))
+            {
                 samples.Add(report.SteeringNormalized);
+                if (report.Sequence != sequence)
+                {
+                    if (sequence is not null) fresh++;
+                    sequence = report.Sequence;
+                }
+            }
+            else if (backend.LinkState == WheelLinkState.Disconnected)
+            {
+                lost = true;
+            }
             Thread.Sleep(4);
         }
-        return samples;
+        return (samples, fresh, lost);
     }
 
     // -----------------------------------------------------------------------
@@ -304,6 +423,9 @@ public static class MotorDiscovery
                     c.Deflection,
                     c.SignedDeflection,
                     c.UserFeltIt,
+                    c.FreshReports,
+                    c.Lost,
+                    c.Tried,
                 }),
             };
 
@@ -325,6 +447,7 @@ public static class MotorDiscovery
         Console.WriteLine("-------");
 
         var ranked = candidates
+            .Where(c => c.Tried && !c.Lost)
             .OrderByDescending(c => c.UserFeltIt)
             .ThenByDescending(c => c.Deflection)
             .ToList();
@@ -379,9 +502,10 @@ public static class MotorDiscovery
         {
             config.Ffb.RawForcePacket = winner.Template;
             config.Backend = WheelBackendKind.Raw;
-            config.Save(AppConfig.DefaultPath);
-            Console.WriteLine($"Saved to {AppConfig.DefaultPath}.");
-            Console.WriteLine("Next: run 'x360wheel characterize' to work out what values that byte takes.");
+            string path = string.IsNullOrEmpty(config.FilePath) ? AppConfig.DefaultPath : config.FilePath;
+            config.Save(path);
+            Console.WriteLine($"Saved to {path}.");
+            Console.WriteLine("Next: run 'WheelBridge characterize' to work out what values that byte takes.");
         }
 
         return 0;
