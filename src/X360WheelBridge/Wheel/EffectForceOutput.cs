@@ -329,6 +329,8 @@ public sealed class EffectForceOutput
             slot.Sent = null;
         }
         Step(WheelProtocol.Free(Index));
+        // Console Autocentre changes the device gain: leave it as configured.
+        Step(WheelProtocol.DeviceControl(ClampGain(_config.WheelDeviceGain)));
         Step(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn));
         Step(WheelProtocol.RumbleOff());
         _active = false;

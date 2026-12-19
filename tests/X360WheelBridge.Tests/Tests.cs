@@ -1732,5 +1732,91 @@ Console.WriteLine("Pad rumble log and summary (Xenia capture)");
 }
 
 Console.WriteLine();
+Console.WriteLine("Console mode: the game's |force| sets the spring strength");
+{
+    var cc = new FfbConfig { Mode = FfbMode.Console };
+    Near("defaults: base 0.15", cc.ConsoleBase, 0.15, 1e-12);
+    Check("defaults: gain 1.5, smoothing 120 ms, source Effect, no direct force",
+        cc.ConsoleGain == 1.5 && cc.ConsoleSmoothMs == 120 && cc.ConsoleSpringSource == ConsoleSpringSource.Effect && cc.ConsoleDirectGain == 0, "");
+    Near("stiffness: no force = base", ConsoleForce.Stiffness(0, cc), 0.15, 1e-12);
+    Near("stiffness: 0.3 -> 0.15 + 0.45", ConsoleForce.Stiffness(0.3, cc), 0.60, 1e-12);
+    Near("stiffness: clamped at 1", ConsoleForce.Stiffness(0.9, cc), 1.0, 1e-12);
+    bool mono = true;
+    for (int i = 1; i <= 100; i++) if (ConsoleForce.Stiffness(i / 100.0, cc) < ConsoleForce.Stiffness((i - 1) / 100.0, cc)) mono = false;
+    Check("stiffness monotonic in |force|", mono, "");
+
+    // Sign independence: the same |tau| with either sign gives the same ks and spring.
+    var pos = new ConsoleForce(cc);
+    var neg = new ConsoleForce(cc);
+    bool same = true;
+    double tt = 0;
+    for (int i = 0; i < 300; i++, tt += 0.01)
+    {
+        double tau = 0.4 * Math.Abs(Math.Sin(tt * 3));
+        double rp = pos.Update(tau, 0.1, true, 0.01, tt * 1000);
+        double rn = neg.Update(-tau, -0.1, true, 0.01, tt * 1000);
+        if (Math.Abs(pos.Ks - neg.Ks) > 1e-12 || pos.Spring != neg.Spring) same = false;
+    }
+    Check("ks and the spring do not depend on the force's sign", same, $"{pos.Ks:0.000} vs {neg.Ks:0.000}");
+    Check("centre stays 0", pos.Spring is { } ps && ps.Center == 0, $"{pos.Spring}");
+    Check("no constant force by default", pos.Output == 0 && neg.Output == 0, "");
+
+    // Effect source: at most 25 a second, only on a change of 2 counts or more.
+    var fx = new ConsoleForce(cc);
+    int publishes = 0; ConditionBlock? lastSpring = null; double lastPub = double.NegativeInfinity, minGap = double.PositiveInfinity;
+    for (int i = 0; i < 1000; i++)
+    {
+        double ms = i * 5.0;   // 200 Hz ticks
+        fx.Update(0.5 * Math.Abs(Math.Sin(ms / 300.0)), 0, true, 0.005, ms);
+        if (fx.Spring != lastSpring)
+        {
+            if (lastSpring is { } a && fx.Spring is { } b && Math.Abs(a.RightCoeff - b.RightCoeff) < 2) publishes = -9999;
+            publishes++; minGap = Math.Min(minGap, ms - lastPub); lastPub = ms; lastSpring = fx.Spring;
+        }
+    }
+    Check("effect: published at most every 40 ms (25/s)", minGap >= 40 - 1e-9, $"min gap {minGap:0} ms");
+    Check("effect: every publish a change of 2 counts or more", publishes > 0, $"{publishes}");
+    Check("effect: coefficient = ks x 127", fx.Spring is { } fs && Math.Abs(fs.RightCoeff - fx.Ks * 127) <= 2.5, $"{fx.Spring} ks {fx.Ks:0.00}");
+
+    // Autocentre source: 0x40 | round(ks x 63), at most 10 a second, only on change.
+    Check("autocentre byte: 0 -> 40, 1 -> 7F, 0.5 -> 60", ConsoleForce.AutocentreByte(0) == 0x40 && ConsoleForce.AutocentreByte(1) == 0x7F
+        && ConsoleForce.AutocentreByte(0.5) == 0x60 && ConsoleForce.AutocentreByte(2) == 0x7F && ConsoleForce.AutocentreByte(-1) == 0x40, "");
+    var ac = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleSpringSource = ConsoleSpringSource.Autocentre });
+    int acChanges = 0; byte? lastAc = null; double lastAcMs = double.NegativeInfinity, minAcGap = double.PositiveInfinity;
+    for (int i = 0; i < 1000; i++)
+    {
+        double ms = i * 5.0;
+        ac.Update(0.5 * Math.Abs(Math.Sin(ms / 200.0)), 0, true, 0.005, ms);
+        if (ac.AutocentreGain != lastAc) { acChanges++; minAcGap = Math.Min(minAcGap, ms - lastAcMs); lastAcMs = ms; lastAc = ac.AutocentreGain; }
+    }
+    Check("autocentre: at most 10 a second", minAcGap >= 100 - 1e-9, $"min gap {minAcGap:0} ms");
+    Check("autocentre: no spring effect", ac.Spring is null, "");
+    Check("autocentre source keeps the wheel's autocentre on", new Func<bool>(() =>
+    {
+        var a = new AppConfig(); a.Ffb.Mode = FfbMode.Console; a.Ffb.ConsoleSpringSource = ConsoleSpringSource.Autocentre; a.Validate();
+        return a.Ffb.KeepWheelAutocentre;
+    })(), "");
+
+    // Menus: back to the base over 300 ms.
+    var idle = new ConsoleForce(cc);
+    for (int i = 0; i < 100; i++) idle.Update(0.5, 0, true, 0.01, i * 10);
+    double before = idle.Ks;
+    for (int i = 0; i < 15; i++) idle.Update(0, 0, false, 0.01, 1000 + i * 10);
+    Check("no effect: ks heads for the base, not instantly", idle.Ks < before && idle.Ks > 0.15, $"{before:0.00} -> {idle.Ks:0.00}");
+    for (int i = 15; i < 40; i++) idle.Update(0, 0, false, 0.01, 1000 + i * 10);
+    Near("no effect for 400 ms: ks = base", idle.Ks, 0.15, 1e-9);
+
+    // Direct detail: high-passed, so a steady force adds nothing.
+    var det = new ConsoleForce(new FfbConfig { Mode = FfbMode.Console, ConsoleDirectGain = 0.5 });
+    for (int i = 0; i < 300; i++) det.Update(0.6, 0, true, 0.01, i * 10);
+    Near("direct gain: a steady force fades out of the constant", det.Output, 0, 0.01);
+    det.Update(0.9, 0, true, 0.01, 3000);
+    Check("direct gain: a step passes through", det.Output > 0.1, $"{det.Output:0.00}");
+
+    Check("status text", ConsoleForce.StatusText(0.62, ConsoleSpringSource.Effect) == "cons ks 0.62 src effect | ", ConsoleForce.StatusText(0.62, ConsoleSpringSource.Effect));
+    Near("load rumble: 0.1 x rate, capped at 0.3", FfbEngine.ConsoleLoadRumble(10), 0.3, 1e-12);
+}
+
+Console.WriteLine();
 Console.WriteLine(failures == 0 ? "All checks passed." : $"{failures} check(s) FAILED.");
 return failures == 0 ? 0 : 1;

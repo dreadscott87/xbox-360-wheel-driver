@@ -124,8 +124,18 @@ public sealed class BridgeRunner : IDisposable
             scheduled.EnableOutputScheduler(config.Ffb);   // writes off the run loop, budgeted
         _engine.NativeConditionsActive = _wheelEffects is not null && config.Ffb.NativeConditions;
         _engine.HybridActive = _wheelEffects is not null && config.Ffb.Mode == FfbMode.Hybrid;
+        _engine.ConsoleActive = _wheelEffects is not null && config.Ffb.Mode == FfbMode.Console;
         _engine.HybridTrackUpdateHz = config.Ffb.HybridTrackUpdateHz;
-        ModeDescription = config.Ffb.Mode == FfbMode.Direct
+        ModeDescription = config.Ffb.Mode == FfbMode.Console
+            ? _engine.ConsoleActive
+                ? $"Console: the game's |force| sets a centring spring's strength, centre 0, sign ignored " +
+                  $"(ks = {config.Ffb.ConsoleBase:0.00} + {config.Ffb.ConsoleGain:0.00} x |force| over {config.Ffb.ConsoleSmoothMs:0} ms, " +
+                  (config.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect
+                      ? $"spring effect {EffectForceOutput.HybridSpringIndex}"
+                      : "the wheel's autocentre via device gain 40|n") +
+                  (config.Ffb.ConsoleDirectGain > 0 ? $"); constant x{config.Ffb.ConsoleDirectGain:0.00} of the force above 3 Hz" : "); no constant force")
+                : "Console needs raw effect mode (Backend Raw, RawForceMode Effect); running Direct"
+            : config.Ffb.Mode == FfbMode.Direct
             ? "Direct (the game's whole force through the constant effect)"
             : _engine.HybridActive && config.Ffb.HybridStyle == HybridStyle.Track
                 ? $"Hybrid Track: on-wheel spring (effect {EffectForceOutput.HybridSpringIndex}) re-centred every tick to give the game's force, " +
@@ -243,6 +253,13 @@ public sealed class BridgeRunner : IDisposable
                     {
                         var n = _engine.NativeConditions;
                         _wheelEffects.SetNativeConditions(n[0], n[1], n[2], n[3]);
+                    }
+                    if (_engine.ConsoleActive && _wheelEffects is not null)
+                    {
+                        if (_config.Ffb.ConsoleSpringSource == ConsoleSpringSource.Effect)
+                            _wheelEffects.SetHybridSpring(_engine.ConsoleSpring);
+                        else
+                            SendAutocentreGain(_engine.ConsoleAutocentreGain);
                     }
                     if (_engine.HybridActive && _wheelEffects is not null)
                     {
@@ -562,6 +579,7 @@ public sealed class BridgeRunner : IDisposable
                             (_rumbleTexture ? $"rmb {raw.LastRumble.Small,3}/{raw.LastRumble.Big,3} " : "")
                           : "") +
                       (_engine.HybridActive ? HybridStatusText(_engine.Hybrid) : "") +
+                      (_engine.ConsoleActive ? ConsoleForce.StatusText(_engine.ConsoleKs, _config.Ffb.ConsoleSpringSource) : "") +
                       $"fx {status.ActiveEffects}/{status.AllocatedEffects} " +
                       $"upd {_engine.ParameterReportsPerSecond,3:0}/s " +
                       (_pad is null ? "" : _padEnabled ? "pad on " : "pad off ") +
@@ -569,6 +587,30 @@ public sealed class BridgeRunner : IDisposable
     }
 
     private long _rejectionsSeen;
+    private byte? _autocentreSent;
+    private long _autocentreSetups = -1;
+
+    /// <summary>
+    /// Console, source Autocentre: the device gain byte, only on change (the
+    /// engine already limits it to 10 a second), and again after the wheel's
+    /// setup, which sends the configured gain.
+    /// </summary>
+    private void SendAutocentreGain(byte? gain)
+    {
+        if (gain is not { } b || _backend is not RawBackend raw || _wheelEffects is null)
+            return;
+        if (_wheelEffects.Setups == 0)
+            return;   // before the first setup: it would be overwritten
+        if (_autocentreSetups != _wheelEffects.Setups)
+        {
+            _autocentreSetups = _wheelEffects.Setups;
+            _autocentreSent = null;
+        }
+        if (b == _autocentreSent)
+            return;
+        raw.SendRawPacket(WheelProtocol.DeviceControl(b));
+        _autocentreSent = b;
+    }
     private readonly SteeringPredictor _lead;
     private uint _leadSequence;
 

@@ -47,6 +47,23 @@ public enum FfbMode
 
     /// <summary>Centring as an on-wheel spring, the rest through the constant effect.</summary>
     Hybrid,
+
+    /// <summary>
+    /// As the Xbox 360 did (Forza 2 in Xenia sends only magnitudes): the
+    /// game's |force| sets the strength of a centring spring on the wheel,
+    /// centre 0, sign ignored; no constant force by default.
+    /// </summary>
+    Console,
+}
+
+/// <summary>What plays Console mode's centring spring (Ffb.ConsoleSpringSource).</summary>
+public enum ConsoleSpringSource
+{
+    /// <summary>A spring condition effect at index 7, coefficient ks x 7F.</summary>
+    Effect,
+
+    /// <summary>The wheel's built-in autocentre, strength through device gain 0x40 | n.</summary>
+    Autocentre,
 }
 
 /// <summary>How Hybrid mode builds its on-wheel spring (Ffb.HybridStyle).</summary>
@@ -327,6 +344,27 @@ public sealed class FfbConfig
 
     /// <summary>Hybrid: below this game torque level (smoothed |torque|) the spring fades out: stationary, pits, menus.</summary>
     public double HybridFadeBelow { get; set; } = 0.03;
+
+    /// <summary>Console: spring strength with no game force (0..1).</summary>
+    public double ConsoleBase { get; set; } = 0.15;
+
+    /// <summary>Console: spring strength added per unit of the game's smoothed |force|.</summary>
+    public double ConsoleGain { get; set; } = 1.5;
+
+    /// <summary>Console: smoothing of |force| behind the strength, ms (time constant).</summary>
+    public double ConsoleSmoothMs { get; set; } = 120;
+
+    /// <summary>Console: a very slow trim of the spring centre toward where the rim sits, ms time constant. 0 = centre fixed at 0.</summary>
+    public double ConsoleCentreTrackMs { get; set; } = 0;
+
+    /// <summary>Console: Effect (spring effect at index 7) or Autocentre (the wheel's own, via device gain).</summary>
+    public ConsoleSpringSource ConsoleSpringSource { get; set; } = ConsoleSpringSource.Effect;
+
+    /// <summary>Console: share of the game's signed force, high-passed at 3 Hz, sent as constant force (kerbs, snaps). 0 = none.</summary>
+    public double ConsoleDirectGain { get; set; } = 0;
+
+    /// <summary>Console: the small rumble motor also follows changes in the game's |force|.</summary>
+    public bool ConsoleRumbleFromLoad { get; set; } = true;
 
     /// <summary>
     /// Hybrid Fit: the game's force must stay below HybridFadeBelow this long,
@@ -731,6 +769,13 @@ public sealed class AppConfig
         Ffb.HybridWindowMs = Math.Clamp(Ffb.HybridWindowMs, 100.0, 3000.0);
         Ffb.HybridFitLagMs = Math.Clamp(Ffb.HybridFitLagMs, 0.0, 200.0);
         Ffb.HybridFadeBelow = Math.Clamp(Ffb.HybridFadeBelow, 0.0, 0.5);
+        Ffb.ConsoleBase = Math.Clamp(Ffb.ConsoleBase, 0.0, 1.0);
+        Ffb.ConsoleGain = Math.Clamp(Ffb.ConsoleGain, 0.0, 20.0);
+        Ffb.ConsoleSmoothMs = Math.Clamp(Ffb.ConsoleSmoothMs, 0.0, 5000.0);
+        Ffb.ConsoleCentreTrackMs = Math.Clamp(Ffb.ConsoleCentreTrackMs, 0.0, 600000.0);
+        Ffb.ConsoleDirectGain = Math.Clamp(Ffb.ConsoleDirectGain, 0.0, 2.0);
+        if (Ffb.Mode == FfbMode.Console && Ffb.ConsoleSpringSource == ConsoleSpringSource.Autocentre)
+            Ffb.KeepWheelAutocentre = true;   // the wheel's own spring is the force
         Ffb.HybridIdleMs = Math.Clamp(Ffb.HybridIdleMs, 0.0, 10000.0);
         Ffb.HybridSpringSlew = Math.Clamp(Ffb.HybridSpringSlew, 0.0, 10000.0);
         Ffb.MaxPacketsPerSecond = Math.Clamp(Ffb.MaxPacketsPerSecond, 5.0, 125.0);

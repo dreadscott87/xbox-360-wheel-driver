@@ -98,6 +98,7 @@ public sealed class FfbEngine
         _log = log;
         _texture = new TextureExtractor(config.RumbleTextureThreshold);
         _hybrid = new HybridForce(config);
+        _console = new ConsoleForce(config);
         for (int i = 0; i < MaxEffects; i++)
             _effects[i] = new FfbEffectState();
     }
@@ -503,6 +504,7 @@ public sealed class FfbEngine
             _lastComputeMs = double.NaN;
             Array.Clear(_native);
             _hybrid.Reset();
+            _console.Reset();
         }
     }
 
@@ -559,6 +561,7 @@ public sealed class FfbEngine
                 _lastComputeMs = double.NaN;
                 Array.Clear(_native);
                 _hybrid.Reset();
+            _console.Reset();
                 return 0;
             }
 
@@ -659,7 +662,19 @@ public sealed class FfbEngine
 
             // Hybrid: the centring part goes to a spring on the wheel, only
             // the residual stays on the constant effect.
-            if (HybridActive)
+            if (ConsoleActive)
+            {
+                total = _console.Update(total, wheel.Position, active > 0, dt, nowMs);
+                if (_config.ConsoleRumbleFromLoad)
+                {
+                    // The small motor also follows how fast the load changes.
+                    double rate = dt > 0 ? Math.Abs(_console.Load - _lastConsoleLoad) / dt : 0;
+                    _loadRate = LowPass(_loadRate, rate, 5.0, dt);
+                    rumbleSmall += ConsoleLoadRumble(_loadRate);
+                }
+                _lastConsoleLoad = _console.Load;
+            }
+            else if (HybridActive)
                 total = _hybrid.Update(total, wheel.Position, active > 0, dt, nowMs);
 
             // The bridge's own damper, on top of the game's force. Not scaled
@@ -706,6 +721,33 @@ public sealed class FfbEngine
     /// and ComputeTorque returns only the residual.
     /// </summary>
     public bool HybridActive { get; set; }
+
+    /// <summary>Set by the runner for Ffb.Mode = Console in raw effect mode (<see cref="ConsoleForce"/>).</summary>
+    public bool ConsoleActive { get; set; }
+
+    private readonly ConsoleForce _console;
+    private double _lastConsoleLoad, _loadRate;
+
+    /// <summary>Console: small-motor rumble for a load changing at <paramref name="rate"/> per second: 0.1 x rate, at most 0.3.</summary>
+    internal static double ConsoleLoadRumble(double rate) => Math.Clamp(0.1 * rate, 0, 0.3);
+
+    /// <summary>Console, source Effect: the spring for the wheel, or null.</summary>
+    public ConditionBlock? ConsoleSpring
+    {
+        get { lock (_gate) return ConsoleActive ? _console.Spring : null; }
+    }
+
+    /// <summary>Console, source Autocentre: the device gain byte wanted, or null.</summary>
+    public byte? ConsoleAutocentreGain
+    {
+        get { lock (_gate) return ConsoleActive ? _console.AutocentreGain : null; }
+    }
+
+    /// <summary>Console: spring strength now, 0..1.</summary>
+    public double ConsoleKs
+    {
+        get { lock (_gate) return _console.Ks; }
+    }
 
     private readonly HybridForce _hybrid;
 

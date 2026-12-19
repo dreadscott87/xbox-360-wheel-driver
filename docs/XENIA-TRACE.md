@@ -198,6 +198,31 @@ the correlation of (large − small) with steering, and the quantisation (a
 common step in the byte values). Send the CSVs, the summaries and
 `xenia.log`.
 
+## What Forza 2 sent (2026-12) [hw]
+
+Forza Motorsport 2 in Xenia, with Xenia patched to log every
+`XamInputSetState` call, on the user's own copy, the game showing the wheel
+with force feedback at 100% (2026-12) **[hw]**:
+
+- About 30 calls a second.
+- The second parameter (`flags`, Xenia's `unk`) was **always 0**.
+- Left and right are both 16-bit. The large value is stepped (common values
+  0, 154, 153, 255, 134); the small one varies continuously.
+- Over 3350 samples, against the steering (ViGEm high bytes): large vs
+  |steer| +0.35, vs signed steer −0.25; small vs |steer| +0.48, vs signed
+  −0.43; (large − small) vs signed steer +0.07.
+- Stationary: everything 0.
+
+So Forza **never sends a direction**: it sends two magnitudes that grow with
+cornering. A centring force must have been made inside the console or the
+wheel from those, most likely by setting the strength of a spring or of
+the wheel's autocentre, plus vibration **[inference]**. A spring played by
+the wheel has no loop delay, which would explain why the console never
+wobbled where a host-side constant force does. This is what
+`Ffb.Mode = Console` copies.
+
+The same numbers are recorded in PROTOCOL.md 4.4.
+
 ## Feeding it back
 
 The trace is directly useful to this project: it is a reference force stream to

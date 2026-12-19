@@ -290,6 +290,56 @@ public static class FfbCommands
     }
 
     /// <summary>
+    /// WheelBridge autocentre: the wheel's built-in autocentre on, at device
+    /// gain 0x40 | round(strength x 63), for the bench (Console mode's
+    /// Autocentre source). Ends with the gain back at Ffb.WheelDeviceGain and
+    /// the autocentre on, as the wheel is normally left.
+    /// </summary>
+    public static int Autocentre(RawBackend raw, double strength, int ms, CancellationToken token, FfbConfig ffb)
+    {
+        strength = Math.Clamp(strength, 0, 1);
+        byte gain = ConsoleForce.AutocentreByte(strength);
+        ms = Math.Clamp(ms, 500, 120_000);
+        Console.WriteLine($"Wheel autocentre at strength {strength:0.00}: device control 00 00 0B {gain:X2}, for {ms} ms.");
+        Console.WriteLine("Turn the rim and let go: feel how hard it pulls back. Try 0, 0.5 and 1 to find the range.");
+        Console.WriteLine("Whether gain 40 means zero or some minimum is not known yet (PROTOCOL.md 4.0.2). AC adapter in. Ctrl+C stops it.");
+
+        void Send(byte[] p, int gapMs = 10)
+        {
+            raw.SendRawPacket(p);
+            PrintSent(raw, p);
+            Thread.Sleep(gapMs);
+        }
+
+        using var log = new InPacketLog(raw);
+        Send(WheelProtocol.DeviceControl(WheelProtocol.ControlReset), 50);
+        Send(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn));
+        Send(WheelProtocol.DeviceControl(gain));
+        log.PrintPending();
+
+        var clock = Stopwatch.StartNew();
+        long nextTrace = 0;
+        while (clock.ElapsedMilliseconds < ms && !token.IsCancellationRequested)
+        {
+            if (clock.ElapsedMilliseconds >= nextTrace)
+            {
+                raw.TryRead(out var r);
+                Console.WriteLine($"  {clock.ElapsedMilliseconds,6} ms  steering {r.SteeringNormalized:+0.000;-0.000}");
+                log.PrintPending();
+                nextTrace += 500;
+            }
+            Thread.Sleep(10);
+        }
+
+        byte restore = (byte)Math.Clamp(ffb.WheelDeviceGain, 0x40, 0x7F);
+        Console.WriteLine($"Restoring device gain {restore:X2}, autocentre on.");
+        Send(WheelProtocol.DeviceControl(restore), 20);
+        Send(WheelProtocol.DeviceControl(WheelProtocol.ControlAutocentreOn), 20);
+        log.PrintFor(150, CancellationToken.None);
+        return 0;
+    }
+
+    /// <summary>
     /// The bridge's sign convention, checked end to end on the hardware: a
     /// positive magnitude must move the raw steering value up. The bridge
     /// damper (-k x velocity), the idle spring and the PC-side conditions

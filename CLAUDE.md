@@ -84,6 +84,12 @@ configurable (`SpringCentreSign`/`Scale`, one conversion,
 `HybridForce.CentreToByte`), `spring <c> <ms> <centre>` measures it, and
 `SpringRunawayMs` falls back to Direct on a runaway. Unset `WheelDamper` is 1.0 in Hybrid. `Input.SteerLeadMs` (35) feeds vJoy
 a predicted steering (`Wheel/SteeringPredictor.cs`) to cancel loop delay.
+Forza 2 in Xenia (XamInputSetState logged) never sends a direction: two
+magnitudes growing with cornering, flags 0 (PROTOCOL.md 4.4). So
+`Ffb.Mode = Console` (`Ffb/ConsoleForce.cs`): ks = ConsoleBase + ConsoleGain ×
+LP|τ|, centre 0, sign ignored, as a spring effect at 7 or (`ConsoleSpringSource`
+Autocentre) the wheel's autocentre via device gain `40|n`; no constant force
+by default. Unverified on hardware; `autocentre <0-1>` benches it.
 Fit's spring fades only out of the car (no effect for 250 ms, or force ~0
 for `HybridIdleMs` 1.5 s); lulls while driving hold the fit, after hardware
 showed the old fade toggling the spring 127→0→127 under braking. The spring

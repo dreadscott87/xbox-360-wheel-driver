@@ -181,6 +181,20 @@ switch (command.ToLowerInvariant())
         return WithRawBackend(raw => FfbCommands.Condition(raw, type, coef, ms, cancellation.Token, centre, config.Ffb));
     }
 
+    case "autocentre":
+    case "autocenter":
+    {
+        double strength = 0.5;
+        if (arguments.Count >= 1 && !double.TryParse(arguments[0], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out strength))
+        {
+            Console.Error.WriteLine("Usage: WheelBridge autocentre <strength 0..1> [ms]   (the wheel's own autocentre, device gain 40|n)");
+            return 1;
+        }
+        int ms = arguments.Count > 1 && int.TryParse(arguments[1], out int t) ? t : 10_000;
+        return WithRawBackend(raw => FfbCommands.Autocentre(raw, strength, ms, cancellation.Token, config.Ffb));
+    }
+
     case "torque":
     {
         if (arguments.Count < 1 || !int.TryParse(arguments[0], out int mm))
@@ -473,6 +487,9 @@ void PrintUsage()
                              wheel's replies. Dangerous packets are refused.
           ffbtest            Raw mode: gentle constant-force test (+N, -N, 0) using the
                              wheel's effect-upload protocol, with position trace.
+          autocentre <s> [ms]
+                             Raw mode: the wheel's own autocentre at strength 0..1
+                             (device gain 40|n), default 10 s. For Console mode.
           torque <m> [ms]    Raw mode: hold magnitude m (-127..127, + = right) through
                              the same force output 'run' uses.
           ffbdemo            Raw mode: slow sine torque through the full 'run' force

@@ -276,6 +276,12 @@ wheel (−127…127, + = right).
   the `latency ms med/p95` lines. `loop` needs 10 s of steering before it
   shows anything. Then try Fit with `"HybridResidualHz": 0` and with 10,
   and report whether it still bounces.
+- **Console mode** (`"Mode": "Console"`): first feel the native autocentre
+  range with `WheelBridge autocentre 0`, `0.5`, `1` (does `0` still pull?).
+  Then EVO with `ConsoleSpringSource` `Effect`, then `Autocentre`: hands-off
+  on a straight and after a dab (any wobble?), and whether corners load up.
+  Send the status lines (`cons ks … src …`). If it feels too light in
+  corners raise `ConsoleGain`; too stiff at rest, lower `ConsoleBase`.
 - **onset and braking** (Fit): brake hard on a straight and watch `spr`; it
   should stay steady (no 127 → 0 → 127). Dab left/right and let go, and
   accelerate hands-off: the force should build, not nudge. If it feels

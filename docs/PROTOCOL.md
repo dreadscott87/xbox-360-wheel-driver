@@ -397,7 +397,7 @@ Only `00 01 0F C0` reaches it **[x360tw]**.
 
 | `xx` | Meaning |
 | --- | --- |
-| `40`–`7F` | device gain; scales every force, the autocentre's included. `7F` = full **[x360tw] [nixxou]** |
+| `40`–`7F` | device gain; scales every force, the autocentre's included. `7F` = full **[x360tw] [nixxou]**. `Ffb.Mode = Console` with `ConsoleSpringSource: Autocentre` uses it as the autocentre's strength, `40 \| round(ks × 63)`; whether `40` is zero or some minimum, and how strong the range feels, is not yet measured (`WheelBridge autocentre <0-1>`) **[unverified]** |
 | `02` | disable motors **[x360tw]** |
 | `03` | stop all effects **[x360tw]** |
 | `04` | reset: enables the motors, clears effect memory, and turns the autocentre back on **[x360tw]** |
@@ -847,6 +847,30 @@ the Windows API, which would explain neatly why the PC has rumble but no force.
 
 **[unverified]**, and not something this project can resolve from the host side
 alone. Recorded here because it is the best remaining lead.
+
+**Answered for one game:** Forza Motorsport 2 in Xenia, with Xenia patched to log every
+`XamInputSetState` call, on the user's own copy, the game showing the wheel
+with force feedback at 100% (2026-12) **[hw]**:
+
+- About 30 calls a second.
+- The second parameter (`flags`, Xenia's `unk`) was **always 0**.
+- Left and right are both 16-bit. The large value is stepped (common values
+  0, 154, 153, 255, 134); the small one varies continuously.
+- Over 3350 samples, against the steering (ViGEm high bytes): large vs
+  |steer| +0.35, vs signed steer −0.25; small vs |steer| +0.48, vs signed
+  −0.43; (large − small) vs signed steer +0.07.
+- Stationary: everything 0.
+
+So Forza **never sends a direction**: it sends two magnitudes that grow with
+cornering. A centring force must have been made inside the console or the
+wheel from those, most likely by setting the strength of a spring or of
+the wheel's autocentre, plus vibration **[inference]**. A spring played by
+the wheel has no loop delay, which would explain why the console never
+wobbled where a host-side constant force does. This is what
+`Ffb.Mode = Console` copies.
+That `flags` is 0 settles it for Forza 2: the extra parameter selects nothing
+there. How the console turned the two magnitudes into the wheel's spring is
+still unknown **[unverified]**; see docs/XENIA-TRACE.md for the capture.
 
 Partial answer already: Wine's
 [`xinput1_4.spec`](https://github.com/wine-mirror/wine/blob/master/dlls/xinput1_4/xinput1_4.spec),
